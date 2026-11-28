@@ -6,6 +6,7 @@ import http.server
 import io
 import json
 import os
+import re
 import socketserver
 import sys
 import threading
@@ -13,7 +14,6 @@ import time
 
 from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHOTS = os.path.join(ROOT, "docs")
 TMP = "/tmp/silentcam-verify"
@@ -21,6 +21,7 @@ os.makedirs(SHOTS, exist_ok=True)
 os.makedirs(TMP, exist_ok=True)
 
 report = {"steps": [], "errors": [], "console": []}
+DOWNLOAD_SEQ = 0
 
 
 def step(name, ok, detail=""):
@@ -138,12 +139,91 @@ def zoom_state(page):
 
 
 def grab_download(page, click_selector, timeout=25000):
+    global DOWNLOAD_SEQ
     with page.expect_download(timeout=timeout) as info:
         page.click(click_selector)
     dl = info.value
-    path = os.path.join(TMP, dl.suggested_filename)
+    # 파일 이름은 초 단위라 같은 초에 두 번 저장하면 겹친다 — 저장 경로만 따로 번호를 붙인다.
+    DOWNLOAD_SEQ += 1
+    path = os.path.join(TMP, f"{DOWNLOAD_SEQ:02d}_{dl.suggested_filename}")
     dl.save_as(path)
     return {"name": dl.suggested_filename, "path": path, "size": os.path.getsize(path)}
+
+
+GPS_LAT, GPS_LON, GPS_LAT_REF, GPS_LON_REF = 2, 4, 1, 3
+EXIF_DATETIME_ORIGINAL = 0x9003
+EXIF_DATETIME = 0x0132
+
+
+def read_exif(path):
+    """저장된 JPEG에서 IFD0 · Exif SubIFD · GPS IFD를 읽는다."""
+    with Image.open(path) as im:
+        ex = im.getexif()
+        sub = ex.get_ifd(0x8769) if ex else {}
+        gps = ex.get_ifd(0x8825) if ex else {}
+        return dict(ex), dict(gps), dict(sub)
+
+
+def to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    if isinstance(value, (tuple, list)) and len(value) == 2:
+        return float(value[0]) / float(value[1]) if value[1] else 0.0
+    raise ValueError(f"not a rational: {value!r}")
+
+
+def rational_triplet(value):
+    """PIL이 돌려주는 RATIONAL 3개(IFDRational 또는 (분자,분모) 나열)를 실수 3개로."""
+    if value is None:
+        return None
+    vals = list(value)
+    try:
+        if len(vals) == 3:
+            return [to_float(v) for v in vals]
+        if len(vals) == 6:
+            return [float(vals[i]) / float(vals[i + 1]) if vals[i + 1] else 0.0 for i in (0, 2, 4)]
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def gps_ref(value):
+    if isinstance(value, bytes):
+        return value.decode("ascii", "ignore").strip("\x00")
+    return str(value).strip("\x00")
+
+
+def gps_degrees(gps, deg_tag, ref_tag):
+    triplet = rational_triplet(gps.get(deg_tag))
+    if not triplet:
+        return None
+    deg, minute, sec = triplet
+    out = deg + minute / 60.0 + sec / 3600.0
+    if gps_ref(gps.get(ref_tag)).upper() in ("S", "W"):
+        out = -out
+    return out
+
+
+def app1_info(path):
+    """SOI(FFD8) 직후에 APP1(FFE1) Exif 세그먼트가 오는지, 길이가 파일 범위 안인지 본다."""
+    with open(path, "rb") as fh:
+        head = fh.read(64)
+    size = os.path.getsize(path)
+    if len(head) < 12 or head[0:2] != b"\xff\xd8":
+        return {"soi": head[0:2].hex()}
+    if head[2:4] != b"\xff\xe1":
+        return {"soi": "ffd8", "app1_first": False, "marker": head[2:4].hex()}
+    length = (head[4] << 8) | head[5]
+    return {
+        "soi": "ffd8",
+        "app1_first": True,
+        "length": length,
+        "exif_id": head[6:12].decode("ascii", "replace"),
+        "segment_end": 2 + length,
+        "file_size": size,
+    }
 
 
 def main():
@@ -166,6 +246,8 @@ def main():
             has_touch=True,
             accept_downloads=True,
             locale="ko-KR",
+            geolocation={"latitude": 36.019, "longitude": 129.343, "accuracy": 8},
+            permissions=["geolocation"],
         )
         page = ctx.new_page()
 
@@ -353,6 +435,131 @@ def main():
         step("photo 1:1 dims from stream", im2.size == want11, f"{im2.size} want {want11} {photo2['size']}B")
         page.click('.chip[data-ratio="9:16"]')
         page.wait_for_timeout(300)
+
+        # -------------------------------------------------- 사진 위치(EXIF GPS) · 촬영 시각
+        geo0 = page.evaluate(
+            """() => { const b = document.querySelector('#btnGeo');
+                 return b ? {btn: true, on: document.body.dataset.geo,
+                             pressed: b.getAttribute('aria-pressed'), label: b.innerText.trim()} : {btn: false}; }"""
+        )
+        step(
+            "location toggle present · default off",
+            geo0.get("btn") and geo0.get("on") == "0" and geo0.get("pressed") == "false",
+            str(geo0),
+        )
+
+        # 위치 OFF 사진 — 촬영 시각은 들어가고 GPS 태그는 없어야 한다.
+        off1 = grab_download(page, "#btnShutter")
+        ex0, gps0, sub0 = read_exif(off1["path"])
+        dt0 = sub0.get(EXIF_DATETIME_ORIGINAL) or ex0.get(EXIF_DATETIME)
+        step(
+            "exif DateTimeOriginal written",
+            isinstance(dt0, str) and bool(re.match(r"^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$", dt0)),
+            f"DateTimeOriginal={dt0!r}",
+        )
+        step(
+            "location OFF → JPEG has no GPS tags",
+            not gps0 or (GPS_LAT not in gps0 and GPS_LON not in gps0),
+            f"gps keys={sorted(gps0.keys())}",
+        )
+
+        # 위치 ON — 가짜 위치(36.019, 129.343)가 실제 JPEG에 들어가는지 PIL로 확인
+        page.click("#btnGeo")
+        try:
+            page.wait_for_function(
+                "() => document.body.dataset.geo === '1' && document.body.dataset.geoFix === '1'",
+                timeout=15000,
+            )
+            fix_ok = True
+        except Exception:  # noqa: BLE001
+            fix_ok = False
+        page.wait_for_timeout(300)
+        geo_ui = page.evaluate(
+            """() => { const b = document.querySelector('#btnGeo');
+                 return {on: document.body.dataset.geo, fix: document.body.dataset.geoFix,
+                         pressed: b.getAttribute('aria-pressed'), cls: b.className}; }"""
+        )
+        step("location ON gets a fix", fix_ok and geo_ui["pressed"] == "true" and "on" in geo_ui["cls"], str(geo_ui))
+        page.screenshot(path=os.path.join(SHOTS, "09-location-on.png"))
+
+        on1 = grab_download(page, "#btnShutter")
+        ex1, gps1, sub1 = read_exif(on1["path"])
+        lat1 = gps_degrees(gps1, GPS_LAT, GPS_LAT_REF)
+        lon1 = gps_degrees(gps1, GPS_LON, GPS_LON_REF)
+        step(
+            "GPS latitude in saved JPEG (36.019)",
+            lat1 is not None and abs(lat1 - 36.019) < 3e-4,
+            f"lat={lat1} ref={gps_ref(gps1.get(GPS_LAT_REF))!r} raw={gps1.get(GPS_LAT)}",
+        )
+        step(
+            "GPS longitude in saved JPEG (129.343)",
+            lon1 is not None and abs(lon1 - 129.343) < 3e-4,
+            f"lon={lon1} ref={gps_ref(gps1.get(GPS_LON_REF))!r} raw={gps1.get(GPS_LON)}",
+        )
+        step(
+            "GPS refs N/E · altitude tag present",
+            gps_ref(gps1.get(GPS_LAT_REF)).upper() == "N"
+            and gps_ref(gps1.get(GPS_LON_REF)).upper() == "E"
+            and 5 in gps1,
+            f"gps={ {k: v for k, v in gps1.items()} }"[:220],
+        )
+        dt1 = sub1.get(EXIF_DATETIME_ORIGINAL)
+        step(
+            "location photo keeps DateTimeOriginal",
+            isinstance(dt1, str) and bool(re.match(r"^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$", dt1)),
+            f"DateTimeOriginal={dt1!r}",
+        )
+
+        # 바이너리 구조: SOI 바로 뒤 APP1 Exif, 세그먼트 길이가 파일 안에 들어감
+        app1 = app1_info(on1["path"])
+        step(
+            "EXIF APP1 sits right after SOI with valid length",
+            app1.get("app1_first") and app1.get("exif_id") == "Exif\x00\x00"
+            and 2 + app1.get("length", 0) <= app1.get("file_size", 0),
+            str(app1),
+        )
+        on_im = Image.open(on1["path"])
+        step(
+            "EXIF photo keeps original pixels",
+            on_im.size == expected_photo_dims(vinfo["w"], vinfo["h"], "9:16")
+            and Image.open(off1["path"]).size == on_im.size,
+            f"{on_im.size} vs off {Image.open(off1['path']).size}",
+        )
+        report.setdefault("exif", {})["app1"] = app1
+        report["exif"] = {
+            "off": {"gps": sorted(gps0.keys()), "datetime": str(dt0)},
+            "on": {"lat": lat1, "lon": lon1, "datetime": str(dt1),
+                   "gps_tags": sorted(gps1.keys())},
+        }
+
+        # 개인정보 — 저장소에는 좌표가 없고 스위치 상태만
+        priv = page.evaluate(
+            """() => { const all = {};
+                 for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); all[k] = localStorage.getItem(k); }
+                 return {all, geo: localStorage.getItem('silentcam.geo')}; }"""
+        )
+        blob_txt = json.dumps(priv["all"], ensure_ascii=False)
+        step(
+            "only the on/off switch is stored (no coordinates)",
+            priv["geo"] == "1" and "36.019" not in blob_txt and "129.343" not in blob_txt,
+            str(priv["all"]),
+        )
+
+        # 위치 OFF로 되돌리면 다음 사진에는 GPS가 빠진다.
+        page.click("#btnGeo")
+        page.wait_for_timeout(400)
+        off_ui = page.evaluate(
+            """() => ({on: document.body.dataset.geo, fix: document.body.dataset.geoFix,
+                         geo: localStorage.getItem('silentcam.geo'), cls: document.querySelector('#btnGeo').className})"""
+        )
+        step("location OFF again", off_ui["on"] == "0" and off_ui["geo"] == "0" and "on" not in off_ui["cls"], str(off_ui))
+        off2 = grab_download(page, "#btnShutter")
+        ex2, gps2, sub2 = read_exif(off2["path"])
+        step(
+            "location OFF photo again has no GPS tags",
+            not gps2 or (GPS_LAT not in gps2 and GPS_LON not in gps2),
+            f"gps keys={sorted(gps2.keys())}",
+        )
 
         # -------------------------------------------------- 저장 결과에 배율 반영
         # 가짜 카메라 화면은 거의 단색이라 크롭을 픽셀로 확인할 수 없다. 프리뷰에 같은 크기(3840×2160)의
@@ -601,7 +808,7 @@ def main():
             f"{manifest['status']} {manifest['type']}",
         )
 
-        # 캐시 갱신 — 홈 화면 앱도 새 버전을 받도록 ?v=3 · CACHE silent-cam-v3
+        # 캐시 갱신 — 홈 화면 앱도 새 버전을 받도록 ?v=4 · CACHE silent-cam-v4
         cachev = page.evaluate(
             """async () => {
               const html = await (await fetch('./index.html', {cache: 'no-store'})).text();
@@ -611,7 +818,7 @@ def main():
                       cache: (sw.match(/silent-cam-v(\\d+)/) || [])[1]};
             }"""
         )
-        step("cache version bumped (?v=3 · silent-cam-v3)", cachev == {"css": "3", "app": "3", "cache": "3"}, str(cachev))
+        step("cache version bumped (?v=4 · silent-cam-v4)", cachev == {"css": "4", "app": "4", "cache": "4"}, str(cachev))
         try:
             page.wait_for_function(
                 "async () => { const r = await navigator.serviceWorker.getRegistration();"
@@ -663,6 +870,25 @@ def main():
             " ".join(f"{k}={round(v, 1)}" for k, v in zb.items()),
         )
 
+        # 위치 토글: 상단 바 안, 도움말 버튼과 겹치지 않고 화면 밖으로 나가지 않음
+        page.click("#btnGeo")
+        page.wait_for_timeout(500)
+        geo_bar = page.evaluate(
+            """() => { const b = document.querySelector('#btnGeo').getBoundingClientRect();
+                 const h = document.querySelector('#btnHelp').getBoundingClientRect();
+                 const m = document.querySelector('#metaInfo').getBoundingClientRect();
+                 return {x: b.x, right: b.right, y: b.y, w: b.width, h: b.height,
+                         hLeft: h.left, mRight: m.right, iw: window.innerWidth, ih: window.innerHeight}; }"""
+        )
+        step(
+            "location toggle on top bar (390)",
+            geo_bar["x"] >= 0 and geo_bar["right"] <= geo_bar["hLeft"] + 0.5
+            and geo_bar["w"] >= 24 and geo_bar["y"] >= 0 and geo_bar["w"] <= geo_bar["iw"],
+            " ".join(f"{k}={round(v, 1)}" for k, v in geo_bar.items()),
+        )
+        page.click("#btnGeo")
+        page.wait_for_timeout(300)
+
         page.screenshot(path=os.path.join(SHOTS, "06-final.png"))
 
         # 작은 화면(360x640) 레이아웃 확인
@@ -705,6 +931,17 @@ def main():
             " ".join(f"{k}={round(v, 1)}" for k, v in zsmall4.items()),
         )
         page.screenshot(path=os.path.join(SHOTS, "07-small-screen.png"))
+        geo_small = page.evaluate(
+            """() => { const b = document.querySelector('#btnGeo').getBoundingClientRect();
+                 const h = document.querySelector('#btnHelp').getBoundingClientRect();
+                 return {x: b.x, right: b.right, w: b.width, hLeft: h.left, iw: window.innerWidth}; }"""
+        )
+        step(
+            "location toggle fits 360px top bar",
+            geo_small["x"] >= 0 and geo_small["right"] <= geo_small["hLeft"] + 0.5
+            and geo_small["w"] >= 22 and geo_small["right"] <= geo_small["iw"],
+            " ".join(f"{k}={round(v, 1)}" for k, v in geo_small.items()),
+        )
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(400)
 

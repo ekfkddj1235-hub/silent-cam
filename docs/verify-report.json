@@ -92,7 +92,7 @@
     {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_102541.jpg 26108B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
+      "detail": "무음캠_20261128_105000.jpg 26268B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
     },
     {
       "name": "recent thumbnail shown",
@@ -102,7 +102,72 @@
     {
       "name": "photo 1:1 dims from stream",
       "ok": true,
-      "detail": "(2160, 2160) want (2160, 2160) 54160B"
+      "detail": "(2160, 2160) want (2160, 2160) 54320B"
+    },
+    {
+      "name": "location toggle present · default off",
+      "ok": true,
+      "detail": "{'btn': True, 'on': '0', 'pressed': 'false', 'label': '📍\\n위치'}"
+    },
+    {
+      "name": "exif DateTimeOriginal written",
+      "ok": true,
+      "detail": "DateTimeOriginal='2026:11:28 10:50:02'"
+    },
+    {
+      "name": "location OFF → JPEG has no GPS tags",
+      "ok": true,
+      "detail": "gps keys=[]"
+    },
+    {
+      "name": "location ON gets a fix",
+      "ok": true,
+      "detail": "{'on': '1', 'fix': '1', 'pressed': 'true', 'cls': 'geo-btn on'}"
+    },
+    {
+      "name": "GPS latitude in saved JPEG (36.019)",
+      "ok": true,
+      "detail": "lat=36.019 ref='N' raw=(36.0, 1.0, 8.4)"
+    },
+    {
+      "name": "GPS longitude in saved JPEG (129.343)",
+      "ok": true,
+      "detail": "lon=129.34300000000002 ref='E' raw=(129.0, 20.0, 34.8)"
+    },
+    {
+      "name": "GPS refs N/E · altitude tag present",
+      "ok": true,
+      "detail": "gps={0: b'\\x02\\x03\\x00\\x00', 1: 'N', 2: (36.0, 1.0, 8.4), 3: 'E', 4: (129.0, 20.0, 34.8), 5: b'\\x00', 7: (1.0, 50.0, 2.0), 29: '2026:11:28'}"
+    },
+    {
+      "name": "location photo keeps DateTimeOriginal",
+      "ok": true,
+      "detail": "DateTimeOriginal='2026:11:28 10:50:02'"
+    },
+    {
+      "name": "EXIF APP1 sits right after SOI with valid length",
+      "ok": true,
+      "detail": "{'soi': 'ffd8', 'app1_first': True, 'length': 356, 'exif_id': 'Exif\\x00\\x00', 'segment_end': 358, 'file_size': 34491}"
+    },
+    {
+      "name": "EXIF photo keeps original pixels",
+      "ok": true,
+      "detail": "(1215, 2160) vs off (1215, 2160)"
+    },
+    {
+      "name": "only the on/off switch is stored (no coordinates)",
+      "ok": true,
+      "detail": "{'silentcam.geo': '1'}"
+    },
+    {
+      "name": "location OFF again",
+      "ok": true,
+      "detail": "{'on': '0', 'fix': '0', 'geo': '0', 'cls': 'geo-btn'}"
+    },
+    {
+      "name": "location OFF photo again has no GPS tags",
+      "ok": true,
+      "detail": "gps keys=[]"
     },
     {
       "name": "test pattern attached to preview",
@@ -137,17 +202,17 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_102550.mp4 353783B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
+      "detail": "무음캠_20261128_105011.mp4 337486B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
     },
     {
       "name": "saved video is full quality",
       "ok": true,
-      "detail": "1216x2160 want (1216, 2160) 2.97s"
+      "detail": "1216x2160 want (1216, 2160) 2.92s"
     },
     {
       "name": "saved video duration ~2s",
       "ok": true,
-      "detail": "2.97s"
+      "detail": "2.92s"
     },
     {
       "name": "mic toggles on",
@@ -157,7 +222,7 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_102553.webm 192529B"
+      "detail": "무음캠_20261128_105013.webm 181975B"
     },
     {
       "name": "front camera flip (mirror)",
@@ -175,9 +240,9 @@
       "detail": "200 application/manifest+json"
     },
     {
-      "name": "cache version bumped (?v=3 · silent-cam-v3)",
+      "name": "cache version bumped (?v=4 · silent-cam-v4)",
       "ok": true,
-      "detail": "{'css': '3', 'app': '3', 'cache': '3'}"
+      "detail": "{'css': '4', 'app': '4', 'cache': '4'}"
     },
     {
       "name": "service worker active",
@@ -205,6 +270,11 @@
       "detail": "x=138 right=252 w=114 zbottom=643 fx=24.5 fright=365.5 fw=341 stop=743 iw=390"
     },
     {
+      "name": "location toggle on top bar (390)",
+      "ok": true,
+      "detail": "x=282.3 right=338 y=8 w=55.7 h=28 hLeft=348 mRight=272.3 iw=390 ih=844"
+    },
+    {
       "name": "small screen 360x640 fits",
       "ok": true,
       "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 617}"
@@ -218,6 +288,11 @@
       "name": "zoom bar fits 360px with all 4 chips",
       "ok": true,
       "detail": "x=111.7 right=248.3 w=136.7 fx=62.5 fright=297.5 fw=235 iw=360"
+    },
+    {
+      "name": "location toggle fits 360px top bar",
+      "ok": true,
+      "detail": "x=277.1 right=308 w=30.9 hLeft=318 iw=360"
     },
     {
       "name": "works on /silent-cam/ subpath",
@@ -238,12 +313,33 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_102541.jpg",
-    "size": 26108,
+    "name": "무음캠_20261128_105000.jpg",
+    "size": 26268,
     "dims": [
       1215,
       2160
     ]
+  },
+  "exif": {
+    "off": {
+      "gps": [],
+      "datetime": "2026:11:28 10:50:02"
+    },
+    "on": {
+      "lat": 36.019,
+      "lon": 129.34300000000002,
+      "datetime": "2026:11:28 10:50:02",
+      "gps_tags": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        7,
+        29
+      ]
+    }
   },
   "zoom_photo": {
     "one": [
@@ -265,8 +361,8 @@
     "diff": 0.9
   },
   "video": {
-    "name": "무음캠_20261128_102550.mp4",
-    "size": 353783,
+    "name": "무음캠_20261128_105011.mp4",
+    "size": 337486,
     "ext": "mp4"
   },
   "pageerrors": [],

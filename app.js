@@ -37,6 +37,7 @@
     viewerClose: $('#viewerClose'),
     btnSave: $('#btnSave'),
     btnShare: $('#btnShare'),
+    btnGeo: $('#btnGeo'),
     helpSheet: $('#helpSheet'),
     btnHelp: $('#btnHelp'),
     helpClose: $('#helpClose'),
@@ -100,6 +101,8 @@
     viewerIndex: 0,
     starting: false,
     startingRec: false,
+    // 촬영 위치(EXIF GPS) — 좌표는 메모리에만 두고 저장하지 않는다.
+    geo: { on: false, watchId: null, fix: null, announced: false },
   };
 
   /* -------------------------------------------------- utils */
@@ -499,6 +502,7 @@
   function takePhoto() {
     const { w: vw, h: vh } = streamSize();
     if (!vw || !vh) { toast('카메라 준비 중이에요. 잠깐만 기다려 주세요'); return; }
+    const shotAt = new Date();
 
     const size = outputSize();
     const canvas = document.createElement('canvas');
@@ -527,10 +531,20 @@
     flash();
     buzz(12);
 
-    canvas.toBlob(blob => {
+    canvas.toBlob(async blob => {
       if (!blob) { toast('사진 저장에 실패했어요'); return; }
-      addItem(blob, 'photo', null);
-      toast('사진 저장 완료 (' + size.w + '×' + size.h + ')\n휴대폰 다운로드 폴더에 있어요', 2600);
+      let out = blob;
+      let withGeo = false;
+      try {
+        const fix = state.geo.on ? await currentFix() : null;
+        out = await addJpegExif(blob, shotAt, fix);
+        withGeo = !!fix;
+      } catch (e) {
+        out = blob;
+      }
+      addItem(out, 'photo', null);
+      toast('사진 저장 완료 (' + size.w + '×' + size.h + ')' + (withGeo ? ' · 📍 위치' : '') +
+        '\n휴대폰 다운로드 폴더에 있어요', 2600);
     }, 'image/jpeg', 0.96);
   }
 
@@ -791,6 +805,349 @@
     syncMicUI();
   }
 
+  /* -------------------------------------------------- location (EXIF GPS) */
+
+  // 저장하는 것은 켜짐/꺼짐 스위치뿐 — 좌표는 절대 localStorage에 남기지 않는다.
+  const GEO_KEY = 'silentcam.geo';
+
+  function geoSupported() {
+    return typeof navigator !== 'undefined' && !!navigator.geolocation &&
+      typeof navigator.geolocation.getCurrentPosition === 'function';
+  }
+
+  function loadGeoPref() {
+    try { return localStorage.getItem(GEO_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  function saveGeoPref(on) {
+    try { localStorage.setItem(GEO_KEY, on ? '1' : '0'); } catch (e) {}
+  }
+
+  function syncGeoUI() {
+    const b = els.btnGeo;
+    document.body.dataset.geo = state.geo.on ? '1' : '0';
+    document.body.dataset.geoFix = state.geo.fix ? '1' : '0';
+    if (!b) return;
+    b.classList.toggle('on', state.geo.on);
+    b.classList.toggle('busy', state.geo.on && !state.geo.fix);
+    b.setAttribute('aria-pressed', state.geo.on ? 'true' : 'false');
+    b.setAttribute('aria-label', state.geo.on ? '사진 촬영 위치 저장 켜짐' : '사진 촬영 위치 저장 꺼짐');
+  }
+
+  function acceptFix(pos) {
+    const c = pos && pos.coords;
+    if (!c || typeof c.latitude !== 'number' || typeof c.longitude !== 'number') return;
+    if (!isFinite(c.latitude) || !isFinite(c.longitude)) return;
+    state.geo.fix = {
+      lat: c.latitude,
+      lon: c.longitude,
+      alt: (typeof c.altitude === 'number' && isFinite(c.altitude)) ? c.altitude : null,
+      acc: (typeof c.accuracy === 'number' && isFinite(c.accuracy)) ? c.accuracy : null,
+      t: Date.now(),
+    };
+    syncGeoUI();
+    if (!state.geo.announced) {
+      state.geo.announced = true;
+      toast('📍 위치 켜짐 · 사진에 촬영 장소가 함께 저장돼요');
+    }
+  }
+
+  function stopGeoWatch(clearFix) {
+    if (state.geo.watchId != null) {
+      try { navigator.geolocation.clearWatch(state.geo.watchId); } catch (e) {}
+      state.geo.watchId = null;
+    }
+    if (clearFix) state.geo.fix = null;
+    state.geo.announced = false;
+  }
+
+  const GEO_OPTS = { enableHighAccuracy: true, maximumAge: 30000, timeout: 15000 };
+
+  function geoDenied(err) {
+    if (!state.geo.on) return;
+    const denied = !!err && (err.code === 1 || err.code === err.PERMISSION_DENIED);
+    if (!denied) return;
+    state.geo.on = false;
+    stopGeoWatch(true);
+    saveGeoPref(false);
+    syncGeoUI();
+    toast('위치 권한이 거부됐어요.\n주소창 옆 아이콘 → 권한 → 위치를 “허용”으로 바꾸면 쓸 수 있고, 끈 채로 찍어도 돼요.', 3600);
+  }
+
+  function startGeoWatch() {
+    stopGeoWatch(true);
+    state.geo.on = true;
+    syncGeoUI();
+    try {
+      navigator.geolocation.getCurrentPosition(acceptFix, geoDenied, GEO_OPTS);
+      state.geo.watchId = navigator.geolocation.watchPosition(acceptFix, geoDenied, GEO_OPTS);
+    } catch (e) {
+      geoDenied({ code: 1 });
+    }
+  }
+
+  function toggleGeo() {
+    if (state.geo.on) {
+      state.geo.on = false;
+      stopGeoWatch(true);
+      saveGeoPref(false);
+      syncGeoUI();
+      toast('위치 꺼짐 · 사진에 장소를 저장하지 않아요');
+      return;
+    }
+    if (!geoSupported()) {
+      toast('이 브라우저에서는 위치를 쓸 수 없어요');
+      return;
+    }
+    saveGeoPref(true);
+    toast('위치 확인 중…');
+    startGeoWatch();
+  }
+
+  // 촬영 직전 좌표 — 최근 값이 있으면 그대로 쓰고, 없으면 2초 안에서 한 번 더 시도한다.
+  function currentFix() {
+    const fix = state.geo.fix;
+    if (fix && Date.now() - fix.t < 120000) return Promise.resolve(fix);
+    if (!geoSupported()) return Promise.resolve(fix || null);
+    return new Promise(resolve => {
+      let done = false;
+      const finish = (v) => {
+        if (done) return;
+        done = true;
+        resolve(v || state.geo.fix || null);
+      };
+      const timer = setTimeout(() => finish(state.geo.fix || null), 2200);
+      try {
+        navigator.geolocation.getCurrentPosition(
+          pos => { clearTimeout(timer); acceptFix(pos); finish(state.geo.fix); },
+          () => { clearTimeout(timer); finish(state.geo.fix || null); },
+          { enableHighAccuracy: true, maximumAge: 30000, timeout: 2000 }
+        );
+      } catch (e) {
+        clearTimeout(timer);
+        finish(state.geo.fix || null);
+      }
+    });
+  }
+
+  /* -------------------------------------------------- EXIF writer (JPEG APP1) */
+  // 캔버스가 만든 JPEG(SOI 0xFFD8 …)의 SOI 바로 뒤에 APP1 Exif 세그먼트를 끼워
+  // DateTimeOriginal(Exif IFD)과 GPS IFD를 넣는다. 외부 라이브러리 없이 little-endian TIFF로 직접 쓴다.
+
+  const EXIF_TYPE = { BYTE: 1, ASCII: 2, LONG: 4, RATIONAL: 5 };
+
+  function exifDate(d) {
+    return d.getFullYear() + ':' + pad2(d.getMonth() + 1) + ':' + pad2(d.getDate()) +
+      ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
+  }
+
+  function asciiBytes(s) {
+    const out = new Uint8Array(s.length + 1);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i) & 0xFF;
+    return out;
+  }
+
+  function u32le(v) {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v >>> 0, true);
+    return b;
+  }
+
+  function rationalBytes(pairs) {
+    const b = new Uint8Array(pairs.length * 8);
+    const dv = new DataView(b.buffer);
+    pairs.forEach((p, i) => {
+      dv.setUint32(i * 8, p[0] >>> 0, true);
+      dv.setUint32(i * 8 + 4, p[1] >>> 0, true);
+    });
+    return b;
+  }
+
+  // 도분초 RATIONAL 3쌍. 초는 1/10000초 단위 정수로 반올림해 60초를 넘지 않게 한다.
+  function dmsRationals(v) {
+    const units = Math.round(Math.abs(v) * 3600 * 10000);
+    const deg = Math.floor(units / 36000000);
+    let rest = units - deg * 36000000;
+    const min = Math.floor(rest / 600000);
+    const sec = rest - min * 600000;
+    return [[deg, 1], [min, 1], [sec, 10000]];
+  }
+
+  function evenBytes(b) {
+    if (b.length % 2 === 0) return b;
+    const out = new Uint8Array(b.length + 1);
+    out.set(b);
+    return out;
+  }
+
+  function ifdBlockTotal(entries) {
+    let total = 2 + 12 * entries.length + 4;
+    entries.forEach(e => { if (e.data.length > 4) total += evenBytes(e.data).length; });
+    return total;
+  }
+
+  // 하나의 IFD를 start 오프셋 기준으로 직렬화한다. 값이 4바이트 이하면 엔트리에 직접, 크면 뒤 데이터 영역에 쓴다.
+  function ifdBlock(entries, start) {
+    const headSize = 2 + 12 * entries.length + 4;
+    const head = new Uint8Array(headSize);
+    const dv = new DataView(head.buffer);
+    dv.setUint16(0, entries.length, true);
+    const datas = [];
+    let off = start + headSize;
+    entries.forEach((e, i) => {
+      const p = 2 + 12 * i;
+      dv.setUint16(p, e.tag, true);
+      dv.setUint16(p + 2, e.type, true);
+      dv.setUint32(p + 4, e.count, true);
+      if (e.data.length <= 4) {
+        head.set(e.data, p + 8);
+      } else {
+        dv.setUint32(p + 8, off, true);
+        const d = evenBytes(e.data);
+        datas.push(d);
+        off += d.length;
+      }
+    });
+    let len = 0;
+    datas.forEach(d => { len += d.length; });
+    const data = new Uint8Array(len);
+    let pos = 0;
+    datas.forEach(d => { data.set(d, pos); pos += d.length; });
+    return { head: head, headSize: headSize, data: data, total: headSize + len };
+  }
+
+  // TIFF(Exif) 본문 — IFD0 · Exif SubIFD · (위치가 있으면) GPS IFD.
+  function buildTiff(dateStr, fix) {
+    const T = EXIF_TYPE;
+    const dt = asciiBytes(dateStr);
+    const sw = asciiBytes('SilentCam');
+    const withGps = !!(fix && isFinite(fix.lat) && isFinite(fix.lon));
+
+    const exifEntries = [
+      { tag: 0x9003, type: T.ASCII, count: dt.length, data: dt }, // DateTimeOriginal
+      { tag: 0x9004, type: T.ASCII, count: dt.length, data: dt }, // DateTimeDigitized
+    ];
+
+    let gpsEntries = null;
+    if (withGps) {
+      const hasAlt = typeof fix.alt === 'number' && isFinite(fix.alt);
+      gpsEntries = [
+        { tag: 0x0000, type: T.BYTE, count: 4, data: new Uint8Array([2, 3, 0, 0]) },            // GPSVersionID 2.3.0.0
+        { tag: 0x0001, type: T.ASCII, count: 2, data: asciiBytes(fix.lat < 0 ? 'S' : 'N') },     // GPSLatitudeRef
+        { tag: 0x0002, type: T.RATIONAL, count: 3, data: rationalBytes(dmsRationals(fix.lat)) }, // GPSLatitude
+        { tag: 0x0003, type: T.ASCII, count: 2, data: asciiBytes(fix.lon < 0 ? 'W' : 'E') },     // GPSLongitudeRef
+        { tag: 0x0004, type: T.RATIONAL, count: 3, data: rationalBytes(dmsRationals(fix.lon)) }, // GPSLongitude
+        { tag: 0x0005, type: T.BYTE, count: 1, data: new Uint8Array([hasAlt && fix.alt < 0 ? 1 : 0]) }, // GPSAltitudeRef
+      ];
+      if (hasAlt) {
+        gpsEntries.push({ tag: 0x0006, type: T.RATIONAL, count: 1,
+          data: rationalBytes([[Math.round(Math.abs(fix.alt) * 1000), 1000]]) }); // GPSAltitude
+      }
+      const g = new Date(fix.t || Date.now());
+      gpsEntries.push({ tag: 0x0007, type: T.RATIONAL, count: 3, data: rationalBytes([
+        [g.getUTCHours(), 1], [g.getUTCMinutes(), 1], [g.getUTCSeconds(), 1],
+      ]) }); // GPSTimeStamp (UTC)
+      gpsEntries.push({ tag: 0x001D, type: T.ASCII, count: 11, data: asciiBytes(
+        g.getUTCFullYear() + ':' + pad2(g.getUTCMonth() + 1) + ':' + pad2(g.getUTCDate())) }); // GPSDateStamp
+    }
+
+    const ifd0Entries = [
+      { tag: 0x0131, type: T.ASCII, count: sw.length, data: sw },   // Software
+      { tag: 0x0132, type: T.ASCII, count: dt.length, data: dt },   // DateTime
+      { tag: 0x8769, type: T.LONG, count: 1, data: u32le(0) },      // ExifIFDPointer
+    ];
+    if (withGps) ifd0Entries.push({ tag: 0x8825, type: T.LONG, count: 1, data: u32le(0) }); // GPSIFDPointer
+
+    const ifd0Start = 8;
+    const exifStart = ifd0Start + ifdBlockTotal(ifd0Entries);
+    const gpsStart = exifStart + ifdBlockTotal(exifEntries);
+    ifd0Entries.forEach(e => {
+      if (e.tag === 0x8769) e.data = u32le(exifStart);
+      if (e.tag === 0x8825) e.data = u32le(gpsStart);
+    });
+
+    const ifd0 = ifdBlock(ifd0Entries, ifd0Start);
+    const exifIfd = ifdBlock(exifEntries, exifStart);
+    const gpsIfd = withGps ? ifdBlock(gpsEntries, gpsStart) : { head: new Uint8Array(0), headSize: 0, data: new Uint8Array(0), total: 0 };
+
+    const total = 8 + ifd0.total + exifIfd.total + gpsIfd.total;
+    const tiff = new Uint8Array(total);
+    tiff[0] = 0x49; tiff[1] = 0x49; // 'II' little-endian
+    const dv = new DataView(tiff.buffer);
+    dv.setUint16(2, 42, true);
+    dv.setUint32(4, ifd0Start, true);
+    let p = ifd0Start;
+    [ifd0, exifIfd, gpsIfd].forEach(block => {
+      if (!block.total) return;
+      tiff.set(block.head, p); p += block.headSize;
+      tiff.set(block.data, p); p += block.data.length;
+    });
+    return tiff;
+  }
+
+  // APP1 Exif 세그먼트: FF E1 · 길이(2) · 'Exif\0\0' · TIFF
+  function buildApp1(dateStr, fix) {
+    const tiff = buildTiff(dateStr, fix);
+    const len = 2 + 6 + tiff.length;
+    if (len > 0xFFFF) return null;
+    const app1 = new Uint8Array(4 + 6 + tiff.length);
+    app1[0] = 0xFF; app1[1] = 0xE1;
+    app1[2] = (len >> 8) & 0xFF;
+    app1[3] = len & 0xFF;
+    app1.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4); // 'Exif\0\0'
+    app1.set(tiff, 10);
+    return app1;
+  }
+
+  // SOI 직후에 APP1을 넣고, 원본에 있던 APP1은 걷어낸다(나머지 세그먼트·스캔 데이터는 그대로).
+  function insertApp1(bytes, app1) {
+    const n = bytes.length;
+    const parts = [bytes.subarray(0, 2), app1];
+    let i = 2;
+    while (i + 3 < n) {
+      if (bytes[i] !== 0xFF) break;
+      const m = bytes[i + 1];
+      if (m === 0xFF) { parts.push(bytes.subarray(i, i + 1)); i += 1; continue; }
+      if (m === 0x01 || m === 0xD8 || (m >= 0xD0 && m <= 0xD7)) { parts.push(bytes.subarray(i, i + 2)); i += 2; continue; }
+      if (m === 0xDA) break; // SOS — 이후는 그대로 복사
+      const len = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (len < 2 || i + 2 + len > n) break;
+      if (m !== 0xE1) parts.push(bytes.subarray(i, i + 2 + len));
+      i += 2 + len;
+    }
+    parts.push(bytes.subarray(i));
+    let total = 0;
+    parts.forEach(part => { total += part.length; });
+    const out = new Uint8Array(total);
+    let pos = 0;
+    parts.forEach(part => { out.set(part, pos); pos += part.length; });
+    return out;
+  }
+
+  function blobBytes(blob) {
+    if (blob.arrayBuffer) return blob.arrayBuffer().then(buf => new Uint8Array(buf));
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(new Uint8Array(fr.result));
+      fr.onerror = () => reject(fr.error);
+      fr.readAsArrayBuffer(blob);
+    });
+  }
+
+  // JPEG Blob에 촬영 시각(+위치) EXIF를 붙여 새 Blob으로 돌려준다. 실패하면 원본 그대로.
+  async function addJpegExif(blob, date, fix) {
+    try {
+      if (!blob || blob.type !== 'image/jpeg') return blob;
+      const app1 = buildApp1(exifDate(date), fix || null);
+      if (!app1) return blob;
+      const bytes = await blobBytes(blob);
+      if (bytes.length < 4 || bytes[0] !== 0xFF || bytes[1] !== 0xD8) return blob;
+      return new Blob([insertApp1(bytes, app1)], { type: 'image/jpeg' });
+    } catch (e) {
+      return blob;
+    }
+  }
+
   /* -------------------------------------------------- items */
 
   function addItem(blob, kind, poster) {
@@ -987,6 +1344,7 @@
 
     els.btnFlip.addEventListener('click', flipCamera);
     els.btnMic.addEventListener('click', toggleMic);
+    if (els.btnGeo) els.btnGeo.addEventListener('click', toggleGeo);
     els.btnGallery.addEventListener('click', () => openViewer(0));
 
     els.viewerClose.addEventListener('click', closeViewer);
@@ -1047,12 +1405,24 @@
     });
   }
 
+  function initGeo() {
+    if (!els.btnGeo) return;
+    syncGeoUI();
+    if (!geoSupported()) {
+      els.btnGeo.disabled = true;
+      els.btnGeo.title = '이 브라우저에서는 위치를 쓸 수 없어요';
+      return;
+    }
+    if (loadGeoPref()) startGeoWatch();
+  }
+
   function init() {
     setMode('photo');
     setFilter('plain');
     syncMicUI();
     applyFilter();
     updateZoomUI();
+    initGeo();
     layout();
     bind();
     registerSW();

@@ -14,7 +14,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-<link rel="stylesheet" href="./style.css?v=3">
+<link rel="stylesheet" href="./style.css?v=4">
 </head>
 <body data-mode="photo">
 
@@ -22,6 +22,7 @@
   <header class="topbar">
     <div class="brand"><span class="brand-dot" aria-hidden="true"></span>무음캠</div>
     <div class="meta" id="metaInfo">9:16 · 1080×1920</div>
+    <button class="geo-btn" id="btnGeo" type="button" aria-pressed="false" aria-label="사진에 촬영 위치 저장" title="사진에 촬영 위치 저장"><span class="geo-pin" aria-hidden="true">📍</span><span class="geo-label">위치</span></button>
     <button class="icon-btn" id="btnHelp" aria-label="도움말">?</button>
   </header>
 
@@ -123,6 +124,7 @@
       <li><b>릴스 비율</b> — 위쪽 <b>9:16</b>을 고르면 미리보기 그대로 저장돼요. <b>전체</b>는 카메라 화면을 자르지 않고 담아요.</li>
       <li><b>화질</b> — 휴대폰이 허용하는 가장 높은 해상도(4K → 2K → 1080p)로 카메라를 열고, 사진은 원본 해상도 그대로, 영상은 2K 기기에서 1440×2560까지 저장해요.</li>
       <li><b>배율</b> — 미리보기 하단의 <b>1x · 2x · 3x</b>를 누르면 확대돼요. 휴대폰이 광각까지 지원하면 <b>0.6x</b>도 나오고, 확대한 그대로 사진·영상에 담겨요.</li>
+      <li><b>위치</b> — 위쪽 <b>📍 위치</b>를 켜면 사진에 촬영한 곳(위도·경도)과 시각이 함께 저장돼요. 처음 켤 때 브라우저가 위치 사용을 물어보면 <b>허용</b>을 눌러 주세요. 끄면 사진에 위치가 들어가지 않고, 좌표는 휴대폰 밖으로 전송되지 않아요.</li>
       <li>마이크는 <b>동영상</b> 모드에서 🎙 버튼으로 켤 수 있고, 기본은 꺼져 있어요.</li>
     </ol>
     <p class="fine">찍은 사진·영상은 휴대폰 밖으로 전송되지 않아요. 앱을 닫으면 최근 목록만 사라집니다.</p>
@@ -131,6 +133,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=3"></script>
+<script src="./app.js?v=4"></script>
 </body>
 </html>
