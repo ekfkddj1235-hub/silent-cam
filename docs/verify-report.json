@@ -1,0 +1,165 @@
+{
+  "steps": [
+    {
+      "name": "camera preview playing",
+      "ok": true,
+      "detail": {
+        "w": 1920,
+        "h": 1080,
+        "paused": false
+      }
+    },
+    {
+      "name": "default ratio 9:16",
+      "ok": true,
+      "detail": "341.0x606.0 ar=0.563"
+    },
+    {
+      "name": "ratio switch 1:1",
+      "ok": true,
+      "detail": "ar=1.000 374.0x374.0"
+    },
+    {
+      "name": "ratio switch 3:4",
+      "ok": true,
+      "detail": "ar=0.749 374.0x499.0"
+    },
+    {
+      "name": "ratio switch 9:16",
+      "ok": true,
+      "detail": "ar=0.563 341.0x606.0"
+    },
+    {
+      "name": "ratio switch full",
+      "ok": true,
+      "detail": "ar=1.781 cam=1920x1080"
+    },
+    {
+      "name": "filter applies to preview",
+      "ok": true,
+      "detail": "sepia(0.2) saturate(1.18) brightness(1.05) hue-rotate(-6deg)"
+    },
+    {
+      "name": "brightness applies",
+      "ok": true,
+      "detail": "sepia(0.2) saturate(1.18) brightness(1.05) hue-rotate(-6deg) brightness(1.12)"
+    },
+    {
+      "name": "photo captured & saved",
+      "ok": true,
+      "detail": "무음캠_20261128_094452.jpg 19924B (1080, 1920)"
+    },
+    {
+      "name": "recent thumbnail shown",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "photo 1:1 dims 1080x1080",
+      "ok": true,
+      "detail": "(1080, 1080) 17976B"
+    },
+    {
+      "name": "video mode UI",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "recording timer running",
+      "ok": true,
+      "detail": "00:02"
+    },
+    {
+      "name": "video recorded & saved",
+      "ok": true,
+      "detail": "무음캠_20261128_094456.mp4 284330B"
+    },
+    {
+      "name": "saved video is 1080x1920",
+      "ok": true,
+      "detail": "1080x1920 2.88s"
+    },
+    {
+      "name": "saved video duration ~2s",
+      "ok": true,
+      "detail": "2.88s"
+    },
+    {
+      "name": "mic toggles on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "video with mic saved",
+      "ok": true,
+      "detail": "무음캠_20261128_094458.webm 179279B"
+    },
+    {
+      "name": "front camera flip (mirror)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "viewer opens with recent items",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "manifest served",
+      "ok": true,
+      "detail": "200 application/manifest+json"
+    },
+    {
+      "name": "service worker active",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "no horizontal scroll",
+      "ok": true,
+      "detail": "scrollWidth=390 innerWidth=390"
+    },
+    {
+      "name": "no vertical scroll",
+      "ok": true,
+      "detail": "scrollHeight=844 innerHeight=844"
+    },
+    {
+      "name": "shutter fully on screen",
+      "ok": true,
+      "detail": "y=743 bottom=821 h=844"
+    },
+    {
+      "name": "small screen 360x640 fits",
+      "ok": true,
+      "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 617}"
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "no page errors",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "errors": [],
+  "console": [],
+  "photo": {
+    "name": "무음캠_20261128_094452.jpg",
+    "size": 19924,
+    "dims": [
+      1080,
+      1920
+    ]
+  },
+  "video": {
+    "name": "무음캠_20261128_094456.mp4",
+    "size": 284330,
+    "ext": "mp4"
+  },
+  "pageerrors": [],
+  "all_passed": true
+}

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>무음캠 — 소리 없이 사진·영상</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0b0d12">
+<meta name="description" content="셔터음 없이 사진과 동영상을 찍는 웹 카메라. 홈 화면에 추가하면 앱처럼 쓸 수 있어요.">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="무음캠">
+<meta name="format-detection" content="telephone=no">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./icon-192.png">
+<link rel="apple-touch-icon" href="./apple-touch-icon.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body data-mode="photo">
+
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><span class="brand-dot" aria-hidden="true"></span>무음캠</div>
+    <div class="meta" id="metaInfo">9:16 · 1080×1920</div>
+    <button class="icon-btn" id="btnHelp" aria-label="도움말">?</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <div class="frame" id="frame">
+      <video id="preview" playsinline autoplay muted></video>
+      <div class="flash" id="flash" aria-hidden="true"></div>
+      <div class="rec-badge" id="recBadge" hidden><span class="rec-dot" aria-hidden="true"></span><span id="recTime">00:00</span></div>
+      <div class="cam-error" id="camError" hidden>
+        <p id="camErrorMsg">카메라를 열 수 없어요.</p>
+        <button class="ghost" id="btnRetry">다시 시도</button>
+      </div>
+    </div>
+  </main>
+
+  <footer class="controls">
+    <div class="row row-modes">
+      <div class="seg" role="group" aria-label="촬영 모드">
+        <button class="seg-btn on" data-mode="photo" type="button">사진</button>
+        <button class="seg-btn" data-mode="video" type="button">동영상</button>
+      </div>
+      <div class="chips" id="ratioChips" role="group" aria-label="화면 비율">
+        <button class="chip on" data-ratio="9:16" type="button">9:16</button>
+        <button class="chip" data-ratio="3:4" type="button">3:4</button>
+        <button class="chip" data-ratio="1:1" type="button">1:1</button>
+        <button class="chip" data-ratio="full" type="button">전체</button>
+      </div>
+    </div>
+
+    <div class="row row-filters">
+      <div class="chips" id="filterChips" role="group" aria-label="필터">
+        <button class="chip on" data-filter="plain" type="button">기본</button>
+        <button class="chip" data-filter="bright" type="button">화사</button>
+        <button class="chip" data-filter="warm" type="button">따뜻</button>
+      </div>
+      <label class="bright" for="brightness">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <input id="brightness" type="range" min="-30" max="30" step="1" value="0" aria-label="밝기 조절">
+      </label>
+    </div>
+
+    <div class="row row-actions">
+      <button class="thumb" id="btnGallery" aria-label="최근 촬영 보기" type="button">
+        <img id="lastThumb" alt="" hidden>
+        <svg class="thumb-empty" id="thumbEmpty" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.2" y="4.6" width="17.6" height="14.8" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8.6" cy="9.8" r="1.7" fill="currentColor"/><path d="M4.6 16.6l4.6-4.3 3.4 3.1 3-2.7 3.8 3.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+
+      <div class="shutter-wrap">
+        <button class="shutter" id="btnShutter" aria-label="촬영" type="button"></button>
+        <span class="shutter-label" id="shutterLabel">사진</span>
+      </div>
+
+      <div class="side">
+        <button class="round" id="btnFlip" aria-label="전면·후면 카메라 전환" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.2 9.4A8 8 0 0 1 17.9 6l1.9 1.9M19.8 14.6A8 8 0 0 1 6.1 18L4.2 16.1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M19.9 3.6v4.3h-4.3M4.1 20.4v-4.3h4.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="round mic" id="btnMic" aria-label="마이크 켜기" hidden type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="10.4" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 11.4a6 6 0 0 0 12 0M12 17.4V21M9 21h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="mic-slash" d="M4 20L20 4" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<!-- 최근 촬영 뷰어 -->
+<div class="viewer" id="viewer" hidden>
+  <div class="viewer-head">
+    <span class="viewer-name" id="viewerName"></span>
+    <button class="icon-btn" id="viewerClose" aria-label="닫기" type="button">✕</button>
+  </div>
+  <div class="viewer-body">
+    <img id="viewerImg" alt="촬영한 사진" hidden>
+    <video id="viewerVideo" playsinline controls loop hidden></video>
+  </div>
+  <div class="viewer-strip" id="viewerStrip"></div>
+  <div class="viewer-actions">
+    <button class="primary" id="btnSave" type="button">저장</button>
+    <button class="ghost" id="btnShare" type="button">공유</button>
+  </div>
+</div>
+
+<!-- 도움말 -->
+<div class="sheet" id="helpSheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <h2>무음캠 쓰는 법</h2>
+      <button class="icon-btn" id="helpClose" aria-label="닫기" type="button">✕</button>
+    </div>
+    <ol class="tips">
+      <li><b>홈 화면에 추가</b> — 크롬 오른쪽 위 <b>⋮</b> 를 누르고 <b>홈 화면에 추가</b>(또는 앱 설치)를 고르면 앱처럼 열려요.</li>
+      <li><b>소리 없음</b> — 브라우저 카메라로 찍어서 셔터음이 나지 않아요. 사진은 <b>사진</b> 모드에서 가운데 동그라미, 영상은 <b>동영상</b> 모드에서 빨간 버튼을 누르면 시작·정지돼요.</li>
+      <li><b>저장</b> — 찍으면 바로 저장되고, 왼쪽 아래 썸네일을 누르면 <b>저장</b>·<b>공유</b>를 다시 고를 수 있어요. 저장된 파일은 휴대폰 <b>다운로드</b> 폴더에 있어요.</li>
+      <li><b>릴스 비율</b> — 위쪽 <b>9:16</b>을 고르면 미리보기 그대로 1080×1920으로 저장돼요. <b>전체</b>는 카메라 화면을 자르지 않고 담아요.</li>
+      <li>마이크는 <b>동영상</b> 모드에서 🎙 버튼으로 켤 수 있고, 기본은 꺼져 있어요.</li>
+    </ol>
+    <p class="fine">찍은 사진·영상은 휴대폰 밖으로 전송되지 않아요. 앱을 닫으면 최근 목록만 사라집니다.</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="./app.js"></script>
+</body>
+</html>
