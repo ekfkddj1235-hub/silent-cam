@@ -3,8 +3,8 @@ const CACHE = 'silent-cam-v2';
 const ASSETS = [
   './',
   './index.html',
-  './style.css',
-  './app.js',
+  './style.css?v=2',
+  './app.js?v=2',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',

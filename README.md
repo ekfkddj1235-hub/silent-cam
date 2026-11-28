@@ -58,6 +58,8 @@ docs/                   검증 스크린샷 · 결과 JSON
 
 Pages를 자동으로 켜지 못하면 저장소 **Settings → Pages → Branch: gh-pages / (root)** 로 설정하면 됩니다.
 
+기능을 고쳐 다시 배포할 때는 `index.html`의 `style.css?v=`·`app.js?v=` 숫자와 `sw.js`의 `CACHE` 이름을 함께 올립니다(예: `?v=3`, `silent-cam-v3`). 그래야 이미 홈 화면에 추가한 폰에서도 예전 캐시가 아닌 새 버전이 바로 열립니다.
+
 ## 로컬 실행 · 검증
 
 ```bash
