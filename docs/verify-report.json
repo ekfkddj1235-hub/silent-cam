@@ -45,9 +45,54 @@
       "detail": "sepia(0.2) saturate(1.18) brightness(1.05) hue-rotate(-6deg) brightness(1.12)"
     },
     {
+      "name": "zoom chips present",
+      "ok": true,
+      "detail": "['0.6', '1', '2', '3']"
+    },
+    {
+      "name": "zoom default 1x · 0.6x hidden (no wide cam)",
+      "ok": true,
+      "detail": "visible=['1', '2', '3'] on=['1'] caps=None"
+    },
+    {
+      "name": "zoom 2x preview scale (digital fallback)",
+      "ok": true,
+      "detail": "scale=2.000 mode=digital zoom=2x"
+    },
+    {
+      "name": "zoom 3x preview scale (digital fallback)",
+      "ok": true,
+      "detail": "scale=3.000 mode=digital zoom=3x"
+    },
+    {
+      "name": "hardware zoom used first (2x)",
+      "ok": true,
+      "detail": "calls=[1, 2] mode=hardware scale=1.000"
+    },
+    {
+      "name": "3x beyond hardware max → hw 2x + digital 1.5x",
+      "ok": true,
+      "detail": "calls=[1, 2, 2] mode=hybrid scale=1.500"
+    },
+    {
+      "name": "0.6x chip appears on wide camera",
+      "ok": true,
+      "detail": "['0.6', '1', '2', '3']"
+    },
+    {
+      "name": "0.6x wide zoom applied",
+      "ok": true,
+      "detail": "on=['0.6'] calls=[1, 0.6] mode=hardware"
+    },
+    {
+      "name": "back to 1x after caps removed",
+      "ok": true,
+      "detail": "mode=off visible=['1', '2', '3'] scale=1.000"
+    },
+    {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_101254.jpg 26499B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
+      "detail": "무음캠_20261128_102541.jpg 26108B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
     },
     {
       "name": "recent thumbnail shown",
@@ -57,7 +102,27 @@
     {
       "name": "photo 1:1 dims from stream",
       "ok": true,
-      "detail": "(2160, 2160) want (2160, 2160) 54553B"
+      "detail": "(2160, 2160) want (2160, 2160) 54160B"
+    },
+    {
+      "name": "test pattern attached to preview",
+      "ok": true,
+      "detail": "{'w': 3840, 'h': 2160}"
+    },
+    {
+      "name": "photo 3x saves center crop",
+      "ok": true,
+      "detail": "(1215, 2160)→(1080, 1920) want (1080, 1920) crop-diff=0.3 full-diff=36.3"
+    },
+    {
+      "name": "video 3x records center crop",
+      "ok": true,
+      "detail": "1080x1920 want (1080, 1920) diff-vs-3x-photo=0.9"
+    },
+    {
+      "name": "camera preview restored at 1x",
+      "ok": true,
+      "detail": "scale=1.000"
     },
     {
       "name": "video mode UI",
@@ -72,17 +137,17 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_101258.mp4 367143B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
+      "detail": "무음캠_20261128_102550.mp4 353783B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
     },
     {
       "name": "saved video is full quality",
       "ok": true,
-      "detail": "1216x2160 want (1216, 2160) 2.91s"
+      "detail": "1216x2160 want (1216, 2160) 2.97s"
     },
     {
       "name": "saved video duration ~2s",
       "ok": true,
-      "detail": "2.91s"
+      "detail": "2.97s"
     },
     {
       "name": "mic toggles on",
@@ -92,7 +157,7 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_101301.webm 162211B"
+      "detail": "무음캠_20261128_102553.webm 192529B"
     },
     {
       "name": "front camera flip (mirror)",
@@ -108,6 +173,11 @@
       "name": "manifest served",
       "ok": true,
       "detail": "200 application/manifest+json"
+    },
+    {
+      "name": "cache version bumped (?v=3 · silent-cam-v3)",
+      "ok": true,
+      "detail": "{'css': '3', 'app': '3', 'cache': '3'}"
     },
     {
       "name": "service worker active",
@@ -130,9 +200,24 @@
       "detail": "y=743 bottom=821 h=844"
     },
     {
+      "name": "zoom bar inside frame · above shutter (390)",
+      "ok": true,
+      "detail": "x=138 right=252 w=114 zbottom=643 fx=24.5 fright=365.5 fw=341 stop=743 iw=390"
+    },
+    {
       "name": "small screen 360x640 fits",
       "ok": true,
       "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 617}"
+    },
+    {
+      "name": "zoom bar fits 360px screen",
+      "ok": true,
+      "detail": "x=129.5 right=230.5 w=101 fx=62.5 fright=297.5 fw=235 iw=360"
+    },
+    {
+      "name": "zoom bar fits 360px with all 4 chips",
+      "ok": true,
+      "detail": "x=111.7 right=248.3 w=136.7 fx=62.5 fright=297.5 fw=235 iw=360"
     },
     {
       "name": "works on /silent-cam/ subpath",
@@ -153,16 +238,35 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_101254.jpg",
-    "size": 26499,
+    "name": "무음캠_20261128_102541.jpg",
+    "size": 26108,
     "dims": [
       1215,
       2160
     ]
   },
+  "zoom_photo": {
+    "one": [
+      1215,
+      2160
+    ],
+    "three": [
+      1080,
+      1920
+    ],
+    "crop_diff": 0.35,
+    "full_diff": 36.29
+  },
+  "zoom_video": {
+    "dims": [
+      1080,
+      1920
+    ],
+    "diff": 0.9
+  },
   "video": {
-    "name": "무음캠_20261128_101258.mp4",
-    "size": 367143,
+    "name": "무음캠_20261128_102550.mp4",
+    "size": 353783,
     "ext": "mp4"
   },
   "pageerrors": [],

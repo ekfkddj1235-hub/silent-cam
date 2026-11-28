@@ -27,6 +27,8 @@
     shutterLabel: $('#shutterLabel'),
     btnFlip: $('#btnFlip'),
     btnMic: $('#btnMic'),
+    zoomChips: $('#zoomChips'),
+    zoomBtns: $$('.zoom-btn'),
     viewer: $('#viewer'),
     viewerName: $('#viewerName'),
     viewerImg: $('#viewerImg'),
@@ -70,6 +72,9 @@
 
   const MAX_ITEMS = 24;
   const MAX_RECORD_SEC = 600;
+  // 배율 단계(1x·2x·3x, 광각을 지원하는 기기는 0.6x도)
+  const ZOOM_MIN_WIDE = 0.6;
+  const ZOOM_DIGITAL_MAX = 8;
 
   const state = {
     mode: 'photo',
@@ -78,6 +83,10 @@
     filter: 'plain',
     brightness: 0,
     mic: false,
+    zoom: 1,          // 사용자가 고른 배율
+    hwZoom: 1,        // 기기(하드웨어) 줌으로 실제 적용된 배율
+    digital: 1,       // 하드웨어로 못 채운 나머지를 프리뷰·저장 캔버스 크롭으로 처리하는 배율
+    zoomCaps: null,
     recording: false,
     stream: null,
     audioStream: null,
@@ -126,9 +135,31 @@
     return v % 2 ? v + 1 : v;
   }
 
+  // 디지털 배율 — 크롭 영역을 중앙 기준으로 좁혀 확대한다(프리뷰 scale 과 같은 배율).
+  function zoomCrop(c) {
+    const z = state.digital > 1 ? state.digital : 1;
+    if (z <= 1.0001) return c;
+    const sw = Math.max(1, c.sw / z);
+    const sh = Math.max(1, c.sh / z);
+    return {
+      sx: c.sx + (c.sw - sw) / 2,
+      sy: c.sy + (c.sh - sh) / 2,
+      sw: sw,
+      sh: sh,
+    };
+  }
+
+  // 비율 크롭 + 배율 크롭. targetAr 이 없으면(null) 스트림 전체.
+  function frameCrop(vw, vh, targetAr) {
+    if (!vw || !vh) return { sx: 0, sy: 0, sw: 1, sh: 1 };
+    const base = targetAr ? cropFor(vw, vh, targetAr) : { sx: 0, sy: 0, sw: vw, sh: vh };
+    return zoomCrop(base);
+  }
+
   function cropRect(ratio, vw, vh) {
-    if (ratio === 'full' || !vw || !vh) return { sx: 0, sy: 0, sw: Math.max(1, vw), sh: Math.max(1, vh) };
-    return cropFor(vw, vh, aspectOf(ratio));
+    if (!vw || !vh) return { sx: 0, sy: 0, sw: Math.max(1, vw), sh: Math.max(1, vh) };
+    const ar = ratio === 'full' ? null : aspectOf(ratio, vw, vh);
+    return frameCrop(vw, vh, ar);
   }
 
   // 사진 저장 크기 — 크롭한 원본 픽셀을 그대로 살리고(최소 규격까지만 확대), 긴 변 3840px에서 멈춘다.
@@ -214,11 +245,17 @@
     updateMeta();
   }
 
+  function zoomLabel(z) {
+    return (Math.round(z * 10) / 10) + 'x';
+  }
+
   function updateMeta() {
     const size = outputSize();
     const label = state.ratio === 'full' ? '전체' : state.ratio;
     const dims = size.w && size.h ? size.w + '×' + size.h : '—';
-    els.meta.textContent = label + ' · ' + dims + (streamLabel() ? ' · ' + streamLabel() : '');
+    els.meta.textContent = label + ' · ' + dims +
+      (streamLabel() ? ' · ' + streamLabel() : '') +
+      (Math.abs(state.zoom - 1) > 0.001 ? ' · ' + zoomLabel(state.zoom) : '');
   }
 
   /* -------------------------------------------------- camera */
@@ -310,9 +347,98 @@
     } catch (e) {}
   }
 
+  /* -------------------------------------------------- zoom */
+
+  function currentTrack() {
+    return state.stream ? (state.stream.getVideoTracks()[0] || null) : null;
+  }
+
+  // 이 카메라가 하드웨어 줌을 지원하는지(getCapabilities().zoom).
+  function readZoomCaps(track) {
+    const t = track || currentTrack();
+    if (!t || !t.getCapabilities) return null;
+    let caps = null;
+    try { caps = t.getCapabilities(); } catch (e) { return null; }
+    const z = caps && caps.zoom;
+    if (!z || !isFinite(z.max) || !isFinite(z.min) || !(z.max > z.min)) return null;
+    return { min: Number(z.min), max: Number(z.max), step: Number(z.step) || 0 };
+  }
+
+  function clampNum(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  function quantizeZoom(v, caps) {
+    let out = clampNum(v, caps.min, caps.max);
+    if (caps.step > 0) out = caps.min + Math.round((out - caps.min) / caps.step) * caps.step;
+    return clampNum(Number(out.toFixed(3)), caps.min, caps.max);
+  }
+
+  // 0.6x는 기기가 1 미만(광각) 줌을 지원할 때만 보여준다.
+  function updateZoomUI() {
+    const caps = state.zoomCaps;
+    const wide = !!caps && caps.min <= ZOOM_MIN_WIDE + 0.05;
+    els.zoomBtns.forEach(b => {
+      const lv = Number(b.dataset.zoom);
+      if (lv < 1) b.hidden = !wide;
+      const on = Math.abs(lv - state.zoom) < 0.001;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    els.frame.style.setProperty('--zoom', String(state.digital));
+    let mode = 'off';
+    if (Math.abs(state.zoom - 1) > 0.001) {
+      mode = state.hwZoom !== 1 && state.digital > 1.0001 ? 'hybrid' : (state.digital > 1.0001 ? 'digital' : 'hardware');
+    }
+    document.body.dataset.zoom = zoomLabel(state.zoom);
+    document.body.dataset.zoomMode = mode;
+  }
+
+  // 배율을 적용한다. 하드웨어 줌이 있으면 먼저 쓰고, 남는 배율(또는 하드웨어가 없을 때 전부)은
+  // 디지털 줌(프리뷰 scale + 저장 캔버스 크롭)으로 채운다.
+  async function applyZoom(level, opts) {
+    const silent = !!(opts && opts.silent);
+    let want = Number(level);
+    if (!(want > 0)) want = 1;
+
+    const track = currentTrack();
+    const caps = readZoomCaps(track);
+    state.zoomCaps = caps;
+
+    // 이 카메라가 광각을 지원하지 않으면 1x로 되돌린다.
+    if (caps && want < caps.min) {
+      if (!silent && want < 1) toast('이 카메라에서는 광각을 쓸 수 없어요');
+      want = 1;
+    }
+    if (!caps && want < 1) want = 1;
+
+    let applied = 1;
+    if (track && caps) {
+      // 기기 범위를 넘는 배율은 최대치까지 하드웨어로, 나머지는 디지털로.
+      const hwWant = want < 1 ? want : Math.min(want, caps.max);
+      const hwTarget = quantizeZoom(Math.max(hwWant, caps.min), caps);
+      try {
+        await track.applyConstraints({ advanced: [{ zoom: hwTarget }] });
+        applied = hwTarget;
+      } catch (e) {
+        // 하드웨어 줌이 거부되면 1로 되돌리고 전부 디지털로 처리한다.
+        applied = 1;
+        try { await track.applyConstraints({ advanced: [{ zoom: 1 }] }); } catch (e2) {}
+      }
+    } else if (track && state.hwZoom !== 1) {
+      // 카메라를 바꿔 줌 캡이 사라진 경우 등 — 이전에 건 하드웨어 배율을 푼다.
+      try { await track.applyConstraints({ advanced: [{ zoom: 1 }] }); } catch (e) {}
+    }
+
+    state.zoom = want;
+    state.hwZoom = applied;
+    state.digital = clampNum(want / applied, 1, ZOOM_DIGITAL_MAX);
+    updateZoomUI();
+    updateMeta();
+  }
+
   async function startCamera() {
     hideError();
     releaseStream();
+    state.hwZoom = 1;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showError('이 브라우저에서는 카메라를 쓸 수 없어요.\nhttps:// 주소인지 확인해 주세요.');
       return false;
@@ -321,6 +447,7 @@
     try {
       const stream = await openCameraStream();
       state.stream = stream;
+      state.hwZoom = 1;
       await tuneVideoTrack(stream.getVideoTracks()[0]);
       els.preview.srcObject = stream;
       els.preview.classList.toggle('mirror', state.facing === 'user');
@@ -334,6 +461,7 @@
       });
       try { await els.preview.play(); } catch (e) {}
       layout();
+      await applyZoom(state.zoom, { silent: true });
       state.starting = false;
       return true;
     } catch (err) {
@@ -449,7 +577,7 @@
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
     if (vw && vh) {
-      const crop = cropFor(vw, vh, w / h);
+      const crop = frameCrop(vw, vh, w / h);
       const css = filterCss();
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
@@ -839,6 +967,13 @@
     els.ratioChips.forEach(b => b.addEventListener('click', () => setRatio(b.dataset.ratio)));
     els.filterChips.forEach(b => b.addEventListener('click', () => setFilter(b.dataset.filter)));
 
+    els.zoomBtns.forEach(b => b.addEventListener('click', () => {
+      const lv = Number(b.dataset.zoom);
+      if (!(lv > 0) || Math.abs(lv - state.zoom) < 0.001) return;
+      buzz(6);
+      applyZoom(lv).catch(() => {});
+    }));
+
     els.brightness.addEventListener('input', () => {
       state.brightness = Number(els.brightness.value) || 0;
       applyFilter();
@@ -917,6 +1052,7 @@
     setFilter('plain');
     syncMicUI();
     applyFilter();
+    updateZoomUI();
     layout();
     bind();
     registerSW();

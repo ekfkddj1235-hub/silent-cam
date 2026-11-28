@@ -14,7 +14,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-<link rel="stylesheet" href="./style.css?v=2">
+<link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body data-mode="photo">
 
@@ -30,6 +30,12 @@
       <video id="preview" playsinline autoplay muted></video>
       <div class="flash" id="flash" aria-hidden="true"></div>
       <div class="rec-badge" id="recBadge" hidden><span class="rec-dot" aria-hidden="true"></span><span id="recTime">00:00</span></div>
+      <div class="zoom" id="zoomChips" role="group" aria-label="배율">
+        <button class="zoom-btn" data-zoom="0.6" type="button" aria-pressed="false" hidden>0.6x</button>
+        <button class="zoom-btn on" data-zoom="1" type="button" aria-pressed="true">1x</button>
+        <button class="zoom-btn" data-zoom="2" type="button" aria-pressed="false">2x</button>
+        <button class="zoom-btn" data-zoom="3" type="button" aria-pressed="false">3x</button>
+      </div>
       <div class="cam-error" id="camError" hidden>
         <p id="camErrorMsg">카메라를 열 수 없어요.</p>
         <button class="ghost" id="btnRetry">다시 시도</button>
@@ -116,6 +122,7 @@
       <li><b>저장</b> — 찍으면 바로 저장되고, 왼쪽 아래 썸네일을 누르면 <b>저장</b>·<b>공유</b>를 다시 고를 수 있어요. 저장된 파일은 휴대폰 <b>다운로드</b> 폴더에 있어요.</li>
       <li><b>릴스 비율</b> — 위쪽 <b>9:16</b>을 고르면 미리보기 그대로 저장돼요. <b>전체</b>는 카메라 화면을 자르지 않고 담아요.</li>
       <li><b>화질</b> — 휴대폰이 허용하는 가장 높은 해상도(4K → 2K → 1080p)로 카메라를 열고, 사진은 원본 해상도 그대로, 영상은 2K 기기에서 1440×2560까지 저장해요.</li>
+      <li><b>배율</b> — 미리보기 하단의 <b>1x · 2x · 3x</b>를 누르면 확대돼요. 휴대폰이 광각까지 지원하면 <b>0.6x</b>도 나오고, 확대한 그대로 사진·영상에 담겨요.</li>
       <li>마이크는 <b>동영상</b> 모드에서 🎙 버튼으로 켤 수 있고, 기본은 꺼져 있어요.</li>
     </ol>
     <p class="fine">찍은 사진·영상은 휴대폰 밖으로 전송되지 않아요. 앱을 닫으면 최근 목록만 사라집니다.</p>
@@ -124,6 +131,6 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script src="./app.js?v=2"></script>
+<script src="./app.js?v=3"></script>
 </body>
 </html>

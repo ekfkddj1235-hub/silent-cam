@@ -3,6 +3,7 @@
 import base64
 import functools
 import http.server
+import io
 import json
 import os
 import socketserver
@@ -10,7 +11,7 @@ import sys
 import threading
 import time
 
-from PIL import Image
+from PIL import Image, ImageChops, ImageStat
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -75,9 +76,10 @@ def even(n):
     return v + 1 if v % 2 else v
 
 
-def expected_photo_dims(vw, vh, ratio):
+def expected_photo_dims(vw, vh, ratio, zoom=1.0):
     """사진은 크롭한 원본 픽셀을 유지(최소 규격까지만 확대), 긴 변 3840px 제한."""
     sw, sh = cropped(vw, vh, ratio)
+    sw, sh = sw / zoom, sh / zoom
     k = max(1.0, RATIO_MIN[ratio] / max(sw, sh))
     w, h = sw * k, sh * k
     long = max(w, h)
@@ -87,15 +89,52 @@ def expected_photo_dims(vw, vh, ratio):
     return (round(w), round(h))
 
 
-def expected_video_dims(vw, vh, ratio):
+def expected_video_dims(vw, vh, ratio, zoom=1.0):
     """2K(1440p) 스트림이면 9:16 1440×2560까지, 1080p면 1080×1920."""
     sw, sh = cropped(vw, vh, ratio)
+    sw, sh = sw / zoom, sh / zoom
     long = max(sw, sh)
     k = max(1.0, RATIO_MIN[ratio] / long)
     cap = 2560 if min(vw, vh) >= 1440 else max(RATIO_MIN[ratio], 1920)
     if long * k > cap:
         k = cap / long
     return (even(sw * k), even(sh * k))
+
+
+def preview_scale(page):
+    return page.evaluate(
+        "() => { const s = getComputedStyle(document.querySelector('#preview')).transform;"
+        " if (!s || s === 'none') return 1;"
+        " return Math.abs(new DOMMatrixReadOnly(s).a); }"
+    )
+
+
+def mean_abs(a, b):
+    st = ImageStat.Stat(ImageChops.difference(a, b))
+    return sum(st.mean) / len(st.mean)
+
+
+def zoom_state(page):
+    return page.evaluate(
+        """() => {
+          const btns = [...document.querySelectorAll('#zoomChips .zoom-btn')];
+          const s = getComputedStyle(document.querySelector('#preview')).transform;
+          const t = document.querySelector('#preview').srcObject;
+          const track = t ? t.getVideoTracks()[0] : null;
+          let caps = null;
+          try { caps = track && track.getCapabilities ? (track.getCapabilities().zoom || null) : null; } catch (e) {}
+          return {
+            all: btns.map(b => b.dataset.zoom),
+            visible: btns.filter(b => !b.hidden).map(b => b.dataset.zoom),
+            on: btns.filter(b => b.classList.contains('on')).map(b => b.dataset.zoom),
+            mode: document.body.dataset.zoomMode,
+            zoom: document.body.dataset.zoom,
+            scale: (!s || s === 'none') ? 1 : Math.abs(new DOMMatrixReadOnly(s).a),
+            calls: (window.__zoomCalls || []).map(c => ((c.advanced || [])[0] || {}).zoom),
+            caps: caps,
+          };
+        }"""
+    )
 
 
 def grab_download(page, click_selector, timeout=25000):
@@ -198,6 +237,95 @@ def main():
             " el.dispatchEvent(new Event('input',{bubbles:true})); }"
         )
 
+        # -------------------------------------------------- 배율(줌) 버튼
+        zs = zoom_state(page)
+        step("zoom chips present", zs["all"] == ["0.6", "1", "2", "3"], str(zs["all"]))
+        step(
+            "zoom default 1x · 0.6x hidden (no wide cam)",
+            zs["on"] == ["1"] and "0.6" not in zs["visible"] and abs(zs["scale"] - 1) < 0.02,
+            f"visible={zs['visible']} on={zs['on']} caps={zs['caps']}",
+        )
+
+        # 하드웨어 줌이 없는 기기(가짜 카메라)에서는 디지털 줌으로 동작한다.
+        for lv in ("2", "3"):
+            page.click(f'#zoomChips .zoom-btn[data-zoom="{lv}"]')
+            page.wait_for_timeout(340)
+            st = zoom_state(page)
+            step(
+                f"zoom {lv}x preview scale (digital fallback)",
+                abs(st["scale"] - float(lv)) < 0.06 and st["mode"] == "digital" and st["zoom"] == lv + "x",
+                f"scale={st['scale']:.3f} mode={st['mode']} zoom={st['zoom']}",
+            )
+        page.screenshot(path=os.path.join(SHOTS, "08-zoom-3x.png"))
+
+        # 하드웨어 줌이 있으면 먼저 쓴다 (가짜 카메라에 줌 캡을 심어 확인).
+        page.evaluate(
+            """() => {
+              const t = document.querySelector('#preview').srcObject.getVideoTracks()[0];
+              window.__zoomCalls = [];
+              t.getCapabilities = () => ({ zoom: { min: 1, max: 2, step: 0.1 } });
+              t.applyConstraints = (c) => { window.__zoomCalls.push(c); return Promise.resolve(); };
+            }"""
+        )
+        page.click('#zoomChips .zoom-btn[data-zoom="1"]')
+        page.wait_for_timeout(260)
+        page.click('#zoomChips .zoom-btn[data-zoom="2"]')
+        page.wait_for_timeout(320)
+        hw2 = zoom_state(page)
+        step(
+            "hardware zoom used first (2x)",
+            hw2["calls"] == [1, 2] and hw2["mode"] == "hardware" and abs(hw2["scale"] - 1) < 0.02,
+            f"calls={hw2['calls']} mode={hw2['mode']} scale={hw2['scale']:.3f}",
+        )
+
+        # 기기 최대(2x)를 넘는 3x는 하드웨어 2x + 디지털 1.5x로 채운다.
+        page.click('#zoomChips .zoom-btn[data-zoom="3"]')
+        page.wait_for_timeout(320)
+        hw3 = zoom_state(page)
+        step(
+            "3x beyond hardware max → hw 2x + digital 1.5x",
+            hw3["calls"] == [1, 2, 2] and hw3["mode"] == "hybrid" and abs(hw3["scale"] - 1.5) < 0.06,
+            f"calls={hw3['calls']} mode={hw3['mode']} scale={hw3['scale']:.3f}",
+        )
+
+        # 1 미만(광각) 줌을 지원하는 기기에서만 0.6x가 나온다.
+        page.evaluate(
+            """() => {
+              const t = document.querySelector('#preview').srcObject.getVideoTracks()[0];
+              window.__zoomCalls = [];
+              t.getCapabilities = () => ({ zoom: { min: 0.5, max: 8, step: 0.1 } });
+            }"""
+        )
+        page.click('#zoomChips .zoom-btn[data-zoom="1"]')
+        page.wait_for_timeout(320)
+        wide = zoom_state(page)
+        step("0.6x chip appears on wide camera", "0.6" in wide["visible"], str(wide["visible"]))
+        page.click('#zoomChips .zoom-btn[data-zoom="0.6"]')
+        page.wait_for_timeout(320)
+        wide06 = zoom_state(page)
+        step(
+            "0.6x wide zoom applied",
+            wide06["on"] == ["0.6"] and wide06["calls"][-1] == 0.6 and abs(wide06["scale"] - 1) < 0.02,
+            f"on={wide06['on']} calls={wide06['calls']} mode={wide06['mode']}",
+        )
+
+        # 심은 캡을 걺어 실제 기기 상태로 돌리고 1x로 복귀
+        page.evaluate(
+            """() => {
+              const t = document.querySelector('#preview').srcObject.getVideoTracks()[0];
+              delete t.getCapabilities;
+              delete t.applyConstraints;
+            }"""
+        )
+        page.click('#zoomChips .zoom-btn[data-zoom="1"]')
+        page.wait_for_timeout(350)
+        back = zoom_state(page)
+        step(
+            "back to 1x after caps removed",
+            back["mode"] == "off" and "0.6" not in back["visible"] and abs(back["scale"] - 1) < 0.02,
+            f"mode={back['mode']} visible={back['visible']} scale={back['scale']:.3f}",
+        )
+
         # 사진 촬영 + 저장
         want = expected_photo_dims(vinfo["w"], vinfo["h"], "9:16")
         photo = grab_download(page, "#btnShutter")
@@ -225,6 +353,122 @@ def main():
         step("photo 1:1 dims from stream", im2.size == want11, f"{im2.size} want {want11} {photo2['size']}B")
         page.click('.chip[data-ratio="9:16"]')
         page.wait_for_timeout(300)
+
+        # -------------------------------------------------- 저장 결과에 배율 반영
+        # 가짜 카메라 화면은 거의 단색이라 크롭을 픽셀로 확인할 수 없다. 프리뷰에 같은 크기(3840×2160)의
+        # 알려진 무지개 패턴을 잠시 물려 1x·3x 를 촬영하고, 3x가 1x의 중앙 1/3 크롭인지 비교한다.
+        pattern = page.evaluate(
+            """() => {
+              const v = document.querySelector('#preview');
+              window.__origStream = v.srcObject;
+              const c = document.createElement('canvas');
+              c.width = 3840; c.height = 2160;
+              const x = c.getContext('2d');
+              const g = x.createLinearGradient(0, 0, c.width, c.height);
+              g.addColorStop(0, '#1030ff'); g.addColorStop(0.5, '#20ff60'); g.addColorStop(1, '#ff2820');
+              x.fillStyle = g; x.fillRect(0, 0, c.width, c.height);
+              x.fillStyle = '#ffffff';
+              [[0.1, 0.1], [0.9, 0.9]].forEach(pt => {
+                x.beginPath(); x.arc(c.width * pt[0], c.height * pt[1], 90, 0, Math.PI * 2); x.fill();
+              });
+              x.fillStyle = '#000000';
+              x.fillRect(c.width / 2 - 120, c.height / 2 - 120, 240, 240);
+              window.__patternStream = c.captureStream(30);
+              v.srcObject = window.__patternStream;
+              v.muted = true;
+              v.play().catch(() => {});
+              return {w: c.width, h: c.height};
+            }"""
+        )
+        try:
+            page.wait_for_function(
+                "() => { const v = document.querySelector('#preview');"
+                " return v.videoWidth === 3840 && v.videoHeight === 2160; }",
+                timeout=10000,
+            )
+            pattern_ok = True
+        except Exception:  # noqa: BLE001
+            pattern_ok = False
+        step("test pattern attached to preview", pattern_ok, str(pattern))
+        page.wait_for_timeout(600)
+
+        pz1 = grab_download(page, "#btnShutter")
+        page.click('#zoomChips .zoom-btn[data-zoom="3"]')
+        page.wait_for_timeout(340)
+        pz3 = grab_download(page, "#btnShutter")
+        i1 = Image.open(pz1["path"]).convert("RGB")
+        i3 = Image.open(pz3["path"]).convert("RGB")
+        w1, h1 = i1.size
+        want3 = expected_photo_dims(vinfo["w"], vinfo["h"], "9:16", 3.0)
+        ref = i1.crop((w1 // 3, h1 // 3, w1 - w1 // 3, h1 - h1 // 3)).resize(i3.size, Image.BICUBIC)
+        d_crop = mean_abs(ref, i3)
+        d_full = mean_abs(i1.resize(i3.size, Image.BICUBIC), i3)
+        step(
+            "photo 3x saves center crop",
+            i3.size == want3 and d_crop < 12 and d_crop * 3 < d_full,
+            f"{i1.size}→{i3.size} want {want3} crop-diff={d_crop:.1f} full-diff={d_full:.1f}",
+        )
+        report["zoom_photo"] = {"one": list(i1.size), "three": list(i3.size),
+                                "crop_diff": round(d_crop, 2), "full_diff": round(d_full, 2)}
+
+        # 3x 동영상도 같은 크롭으로 담기는지 — 같은 프레임을 녹화해 중간 프레임과 비교한다.
+        page.click('.seg-btn[data-mode="video"]')
+        page.wait_for_timeout(220)
+        page.click("#btnShutter")
+        page.wait_for_timeout(1700)
+        vz3 = grab_download(page, "#btnShutter")
+        page.click('.seg-btn[data-mode="photo"]')
+        page.wait_for_timeout(200)
+        vframe = page.evaluate(
+            """async ({b64, mime}) => {
+              const bin = atob(b64);
+              const arr = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+              const u = URL.createObjectURL(new Blob([arr], {type: mime}));
+              const v = document.createElement('video');
+              v.muted = true; v.preload = 'auto'; v.src = u;
+              await new Promise((res) => { v.onloadeddata = res; v.onerror = res; setTimeout(res, 8000); });
+              try { v.currentTime = 0.4; } catch (e) {}
+              await new Promise((res) => { v.onseeked = res; setTimeout(res, 2500); });
+              const c = document.createElement('canvas');
+              c.width = v.videoWidth; c.height = v.videoHeight;
+              c.getContext('2d').drawImage(v, 0, 0);
+              const out = {w: c.width, h: c.height, url: c.toDataURL('image/png')};
+              URL.revokeObjectURL(u);
+              return out;
+            }""",
+            {
+                "b64": base64.b64encode(open(vz3["path"], "rb").read()).decode(),
+                "mime": "video/mp4" if vz3["name"].endswith("mp4") else "video/webm",
+            },
+        )
+        vimg = Image.open(io.BytesIO(base64.b64decode(vframe["url"].split(",", 1)[1]))).convert("RGB")
+        d_video = mean_abs(vimg, i3)
+        wantv3 = expected_video_dims(vinfo["w"], vinfo["h"], "9:16", 3.0)
+        step(
+            "video 3x records center crop",
+            (vframe["w"], vframe["h"]) == wantv3 and d_video < 22,
+            f"{vframe['w']}x{vframe['h']} want {wantv3} diff-vs-3x-photo={d_video:.1f}",
+        )
+        report["zoom_video"] = {"dims": [vframe["w"], vframe["h"]], "diff": round(d_video, 2)}
+
+        # 프리뷰를 원래 카메라로 돌리고 1x 복귀
+        page.evaluate(
+            """() => {
+              const v = document.querySelector('#preview');
+              v.srcObject = window.__origStream;
+              v.play().catch(() => {});
+              if (window.__patternStream) window.__patternStream.getTracks().forEach(t => t.stop());
+            }"""
+        )
+        page.click('#zoomChips .zoom-btn[data-zoom="1"]')
+        page.wait_for_timeout(600)
+        step(
+            "camera preview restored at 1x",
+            abs(preview_scale(page) - 1) < 0.02
+            and page.evaluate("() => document.querySelector('#preview').videoWidth") == vinfo["w"],
+            f"scale={preview_scale(page):.3f}",
+        )
 
         # 동영상 모드 (마이크 기본 꺼짐)
         page.click('.seg-btn[data-mode="video"]')
@@ -356,6 +600,18 @@ def main():
             manifest["status"] == 200 and manifest["json"]["name"] and manifest["json"]["display"] == "standalone",
             f"{manifest['status']} {manifest['type']}",
         )
+
+        # 캐시 갱신 — 홈 화면 앱도 새 버전을 받도록 ?v=3 · CACHE silent-cam-v3
+        cachev = page.evaluate(
+            """async () => {
+              const html = await (await fetch('./index.html', {cache: 'no-store'})).text();
+              const sw = await (await fetch('./sw.js', {cache: 'no-store'})).text();
+              const pick = (re) => { const m = html.match(re); return m ? m[1] : null; };
+              return {css: pick(/style\\.css\\?v=(\\d+)/), app: pick(/app\\.js\\?v=(\\d+)/),
+                      cache: (sw.match(/silent-cam-v(\\d+)/) || [])[1]};
+            }"""
+        )
+        step("cache version bumped (?v=3 · silent-cam-v3)", cachev == {"css": "3", "app": "3", "cache": "3"}, str(cachev))
         try:
             page.wait_for_function(
                 "async () => { const r = await navigator.serviceWorker.getRegistration();"
@@ -392,6 +648,21 @@ def main():
             f"y={sh_box['y']:.0f} bottom={sh_box['bottom']:.0f} h={layout['ih']}",
         )
 
+        # 배율 바: 프레임 안, 셔터 위쪽, 화면 밖으로 넘치지 않음
+        zb = page.evaluate(
+            """() => { const z = document.querySelector('#zoomChips').getBoundingClientRect();
+                 const f = document.querySelector('#frame').getBoundingClientRect();
+                 const s = document.querySelector('#btnShutter').getBoundingClientRect();
+                 return {x: z.x, right: z.right, w: z.width, zbottom: z.bottom,
+                         fx: f.x, fright: f.right, fw: f.width, stop: s.top, iw: window.innerWidth}; }"""
+        )
+        step(
+            "zoom bar inside frame · above shutter (390)",
+            zb["x"] >= zb["fx"] - 1 and zb["right"] <= zb["fright"] + 1
+            and zb["w"] <= zb["fw"] and zb["zbottom"] <= zb["stop"] and zb["right"] <= zb["iw"],
+            " ".join(f"{k}={round(v, 1)}" for k, v in zb.items()),
+        )
+
         page.screenshot(path=os.path.join(SHOTS, "06-final.png"))
 
         # 작은 화면(360x640) 레이아웃 확인
@@ -406,6 +677,32 @@ def main():
             "small screen 360x640 fits",
             small["sw"] <= small["iw"] + 1 and small["sh"] <= small["ih"] + 1 and small["b"] <= small["ih"],
             str(small),
+        )
+        zsmall = page.evaluate(
+            """() => { const z = document.querySelector('#zoomChips').getBoundingClientRect();
+                 const f = document.querySelector('#frame').getBoundingClientRect();
+                 return {x: z.x, right: z.right, w: z.width, fx: f.x, fright: f.right, fw: f.width, iw: window.innerWidth}; }"""
+        )
+        step(
+            "zoom bar fits 360px screen",
+            zsmall["x"] >= zsmall["fx"] - 1 and zsmall["right"] <= zsmall["fright"] + 1
+            and zsmall["w"] <= zsmall["fw"] and zsmall["right"] <= zsmall["iw"],
+            " ".join(f"{k}={round(v, 1)}" for k, v in zsmall.items()),
+        )
+        # 광각(0.6x)까지 4칸이 나오는 기기에서도 360px 에서 넘치지 않는지
+        zsmall4 = page.evaluate(
+            """() => { const b = document.querySelector('#zoomChips .zoom-btn[data-zoom=\"0.6\"]');
+                 const was = b.hidden; b.hidden = false;
+                 const z = document.querySelector('#zoomChips').getBoundingClientRect();
+                 const f = document.querySelector('#frame').getBoundingClientRect();
+                 b.hidden = was;
+                 return {x: z.x, right: z.right, w: z.width, fx: f.x, fright: f.right, fw: f.width, iw: window.innerWidth}; }"""
+        )
+        step(
+            "zoom bar fits 360px with all 4 chips",
+            zsmall4["x"] >= zsmall4["fx"] - 1 and zsmall4["right"] <= zsmall4["fright"] + 1
+            and zsmall4["w"] <= zsmall4["fw"],
+            " ".join(f"{k}={round(v, 1)}" for k, v in zsmall4.items()),
         )
         page.screenshot(path=os.path.join(SHOTS, "07-small-screen.png"))
         page.set_viewport_size({"width": 390, "height": 844})

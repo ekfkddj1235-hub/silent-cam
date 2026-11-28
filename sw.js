@@ -1,10 +1,10 @@
 /* 무음캠 서비스 워커 — 첫 방문 뒤에는 오프라인에서도 앱이 열립니다. */
-const CACHE = 'silent-cam-v2';
+const CACHE = 'silent-cam-v3';
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=2',
-  './app.js?v=2',
+  './style.css?v=3',
+  './app.js?v=3',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
