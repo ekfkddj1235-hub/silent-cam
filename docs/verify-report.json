@@ -47,7 +47,7 @@
     {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094452.jpg 19924B (1080, 1920)"
+      "detail": "무음캠_20261128_094603.jpg 18077B (1080, 1920)"
     },
     {
       "name": "recent thumbnail shown",
@@ -57,7 +57,7 @@
     {
       "name": "photo 1:1 dims 1080x1080",
       "ok": true,
-      "detail": "(1080, 1080) 17976B"
+      "detail": "(1080, 1080) 16651B"
     },
     {
       "name": "video mode UI",
@@ -72,17 +72,17 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094456.mp4 284330B"
+      "detail": "무음캠_20261128_094607.mp4 293708B"
     },
     {
       "name": "saved video is 1080x1920",
       "ok": true,
-      "detail": "1080x1920 2.88s"
+      "detail": "1080x1920 2.97s"
     },
     {
       "name": "saved video duration ~2s",
       "ok": true,
-      "detail": "2.88s"
+      "detail": "2.97s"
     },
     {
       "name": "mic toggles on",
@@ -92,7 +92,7 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_094458.webm 179279B"
+      "detail": "무음캠_20261128_094610.webm 178189B"
     },
     {
       "name": "front camera flip (mirror)",
@@ -135,6 +135,11 @@
       "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 617}"
     },
     {
+      "name": "works on /silent-cam/ subpath",
+      "ok": true,
+      "detail": "manifest=200 errors=[]"
+    },
+    {
       "name": "no console errors",
       "ok": true,
       "detail": []
@@ -148,16 +153,16 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_094452.jpg",
-    "size": 19924,
+    "name": "무음캠_20261128_094603.jpg",
+    "size": 18077,
     "dims": [
       1080,
       1920
     ]
   },
   "video": {
-    "name": "무음캠_20261128_094456.mp4",
-    "size": 284330,
+    "name": "무음캠_20261128_094607.mp4",
+    "size": 293708,
     "ext": "mp4"
   },
   "pageerrors": [],

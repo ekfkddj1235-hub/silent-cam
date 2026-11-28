@@ -47,6 +47,16 @@ tests/verify.py         헤드리스 크로미움 자동 검증
 docs/                   검증 스크린샷 · 결과 JSON
 ```
 
+## 배포 (GitHub Pages)
+
+저장소 `ekfkddj1235-hub/silent-cam` 가 만들어져 있으면 한 번만 실행합니다.
+
+```bash
+./deploy.sh          # main · gh-pages 푸시 → Pages 활성화 시도 → 주소 200 확인
+```
+
+Pages를 자동으로 켜지 못하면 저장소 **Settings → Pages → Branch: gh-pages / (root)** 로 설정하면 됩니다.
+
 ## 로컬 실행 · 검증
 
 ```bash

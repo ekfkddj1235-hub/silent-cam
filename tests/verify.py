@@ -45,8 +45,8 @@ class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
 
-def start_server():
-    handler = functools.partial(Handler, directory=ROOT)
+def start_server(directory=ROOT):
+    handler = functools.partial(Handler, directory=directory)
     httpd = Server(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd, httpd.server_address[1]
@@ -353,6 +353,28 @@ def main():
         page.screenshot(path=os.path.join(SHOTS, "07-small-screen.png"))
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(400)
+
+        # GitHub Pages처럼 하위 경로(/silent-cam/)에서 열었을 때도 동작하는지
+        httpd2, port2 = start_server(os.path.dirname(ROOT))
+        sub = ctx.new_page()
+        sub_errors = []
+        sub.on("console", lambda m: sub_errors.append(f"{m.type}: {m.text}") if m.type == "error" else None)
+        sub.on("pageerror", lambda e: sub_errors.append(str(e)))
+        sub.goto(f"http://127.0.0.1:{port2}/silent-cam/", wait_until="load")
+        try:
+            sub.wait_for_function(
+                "() => { const v = document.querySelector('#preview');"
+                " return !!v && v.videoWidth > 0 && v.readyState >= 2; }"
+                , timeout=20000)
+            sub_ok = True
+        except Exception:  # noqa: BLE001
+            sub_ok = False
+        sub_manifest = sub.evaluate(
+            "async () => { const r = await fetch('./manifest.webmanifest'); return r.status; }"
+        )
+        step("works on /silent-cam/ subpath", sub_ok and sub_manifest == 200, f"manifest={sub_manifest} errors={sub_errors[:2]}")
+        sub.close()
+        httpd2.shutdown()
 
         report["console"] = console_errors
         report["pageerrors"] = page_errors
