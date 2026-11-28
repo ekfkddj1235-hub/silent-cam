@@ -59,6 +59,45 @@ def frame_box(page):
     )
 
 
+RATIO_AR = {"9:16": 9 / 16, "3:4": 3 / 4, "1:1": 1.0}
+RATIO_MIN = {"9:16": 1920, "3:4": 1440, "1:1": 1080}
+
+
+def cropped(vw, vh, ratio):
+    ar = RATIO_AR[ratio]
+    if vw / vh > ar:
+        return vh * ar, float(vh)
+    return float(vw), vw / ar
+
+
+def even(n):
+    v = round(n)
+    return v + 1 if v % 2 else v
+
+
+def expected_photo_dims(vw, vh, ratio):
+    """사진은 크롭한 원본 픽셀을 유지(최소 규격까지만 확대), 긴 변 3840px 제한."""
+    sw, sh = cropped(vw, vh, ratio)
+    k = max(1.0, RATIO_MIN[ratio] / max(sw, sh))
+    w, h = sw * k, sh * k
+    long = max(w, h)
+    if long > 3840:
+        w *= 3840 / long
+        h *= 3840 / long
+    return (round(w), round(h))
+
+
+def expected_video_dims(vw, vh, ratio):
+    """2K(1440p) 스트림이면 9:16 1440×2560까지, 1080p면 1080×1920."""
+    sw, sh = cropped(vw, vh, ratio)
+    long = max(sw, sh)
+    k = max(1.0, RATIO_MIN[ratio] / long)
+    cap = 2560 if min(vw, vh) >= 1440 else max(RATIO_MIN[ratio], 1920)
+    if long * k > cap:
+        k = cap / long
+    return (even(sw * k), even(sh * k))
+
+
 def grab_download(page, click_selector, timeout=25000):
     with page.expect_download(timeout=timeout) as info:
         page.click(click_selector)
@@ -160,12 +199,13 @@ def main():
         )
 
         # 사진 촬영 + 저장
+        want = expected_photo_dims(vinfo["w"], vinfo["h"], "9:16")
         photo = grab_download(page, "#btnShutter")
         im = Image.open(photo["path"])
         step(
             "photo captured & saved",
-            photo["size"] > 8000 and im.size == (1080, 1920),
-            f"{photo['name']} {photo['size']}B {im.size}",
+            photo["size"] > 8000 and im.size == want,
+            f"{photo['name']} {photo['size']}B {im.size} (stream {vinfo['w']}x{vinfo['h']}, want {want})",
         )
         report["photo"] = {"name": photo["name"], "size": photo["size"], "dims": im.size}
 
@@ -179,9 +219,10 @@ def main():
         # 1:1 사진 해상도 확인
         page.click('.chip[data-ratio="1:1"]')
         page.wait_for_timeout(300)
+        want11 = expected_photo_dims(vinfo["w"], vinfo["h"], "1:1")
         photo2 = grab_download(page, "#btnShutter")
         im2 = Image.open(photo2["path"])
-        step("photo 1:1 dims 1080x1080", im2.size == (1080, 1080), f"{im2.size} {photo2['size']}B")
+        step("photo 1:1 dims from stream", im2.size == want11, f"{im2.size} want {want11} {photo2['size']}B")
         page.click('.chip[data-ratio="9:16"]')
         page.wait_for_timeout(300)
 
@@ -193,6 +234,20 @@ def main():
         )
         step("video mode UI", mode_ok)
 
+        # MediaRecorder에 넘긴 비트레이트 옵션을 기록해 두고 녹화한다.
+        page.evaluate(
+            """() => {
+              window.__mrOpts = [];
+              const Orig = window.MediaRecorder;
+              function Wrapped(stream, opts) {
+                window.__mrOpts.push(opts ? JSON.parse(JSON.stringify(opts)) : null);
+                return new Orig(stream, opts);
+              }
+              Wrapped.isTypeSupported = Orig.isTypeSupported.bind(Orig);
+              window.MediaRecorder = Wrapped;
+            }"""
+        )
+
         page.click("#btnShutter")
         page.wait_for_timeout(2600)
         timer_txt = page.inner_text("#recTime")
@@ -202,10 +257,12 @@ def main():
 
         vid = grab_download(page, "#btnShutter")
         ext = vid["name"].rsplit(".", 1)[-1]
+        opts = page.evaluate("() => window.__mrOpts || []")
+        bps = (opts[0] or {}).get("videoBitsPerSecond") if opts else None
         step(
             "video recorded & saved",
-            vid["size"] > 15000 and ext in ("mp4", "webm"),
-            f"{vid['name']} {vid['size']}B",
+            vid["size"] > 15000 and ext in ("mp4", "webm") and bps == 16000000,
+            f"{vid['name']} {vid['size']}B bitrate={bps} opts={opts}",
         )
         report["video"] = {"name": vid["name"], "size": vid["size"], "ext": ext}
 
@@ -229,9 +286,9 @@ def main():
             {"b64data": b64, "mime": "video/mp4" if ext == "mp4" else "video/webm"},
         )
         step(
-            "saved video is 1080x1920",
-            vmeta["w"] == 1080 and vmeta["h"] == 1920,
-            f"{vmeta['w']}x{vmeta['h']} {vmeta['d']:.2f}s",
+            "saved video is full quality",
+            (vmeta["w"], vmeta["h"]) == expected_video_dims(vinfo["w"], vinfo["h"], "9:16"),
+            f"{vmeta['w']}x{vmeta['h']} want {expected_video_dims(vinfo['w'], vinfo['h'], '9:16')} {vmeta['d']:.2f}s",
         )
         step(
             "saved video duration ~2s",

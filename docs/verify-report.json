@@ -4,8 +4,8 @@
       "name": "camera preview playing",
       "ok": true,
       "detail": {
-        "w": 1920,
-        "h": 1080,
+        "w": 3840,
+        "h": 2160,
         "paused": false
       }
     },
@@ -32,7 +32,7 @@
     {
       "name": "ratio switch full",
       "ok": true,
-      "detail": "ar=1.781 cam=1920x1080"
+      "detail": "ar=1.781 cam=3840x2160"
     },
     {
       "name": "filter applies to preview",
@@ -47,7 +47,7 @@
     {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094706.jpg 18077B (1080, 1920)"
+      "detail": "무음캠_20261128_101057.jpg 26499B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
     },
     {
       "name": "recent thumbnail shown",
@@ -55,9 +55,9 @@
       "detail": ""
     },
     {
-      "name": "photo 1:1 dims 1080x1080",
+      "name": "photo 1:1 dims from stream",
       "ok": true,
-      "detail": "(1080, 1080) 16651B"
+      "detail": "(2160, 2160) want (2160, 2160) 54553B"
     },
     {
       "name": "video mode UI",
@@ -72,12 +72,12 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094710.mp4 287299B"
+      "detail": "무음캠_20261128_101102.mp4 366414B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
     },
     {
-      "name": "saved video is 1080x1920",
+      "name": "saved video is full quality",
       "ok": true,
-      "detail": "1080x1920 2.94s"
+      "detail": "1216x2160 want (1216, 2160) 2.94s"
     },
     {
       "name": "saved video duration ~2s",
@@ -92,7 +92,7 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_094713.webm 178091B"
+      "detail": "무음캠_20261128_101104.webm 132181B"
     },
     {
       "name": "front camera flip (mirror)",
@@ -153,16 +153,16 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_094706.jpg",
-    "size": 18077,
+    "name": "무음캠_20261128_101057.jpg",
+    "size": 26499,
     "dims": [
-      1080,
-      1920
+      1215,
+      2160
     ]
   },
   "video": {
-    "name": "무음캠_20261128_094710.mp4",
-    "size": 287299,
+    "name": "무음캠_20261128_101102.mp4",
+    "size": 366414,
     "ext": "mp4"
   },
   "pageerrors": [],
