@@ -47,7 +47,7 @@
     {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094603.jpg 18077B (1080, 1920)"
+      "detail": "무음캠_20261128_094706.jpg 18077B (1080, 1920)"
     },
     {
       "name": "recent thumbnail shown",
@@ -72,17 +72,17 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_094607.mp4 293708B"
+      "detail": "무음캠_20261128_094710.mp4 287299B"
     },
     {
       "name": "saved video is 1080x1920",
       "ok": true,
-      "detail": "1080x1920 2.97s"
+      "detail": "1080x1920 2.94s"
     },
     {
       "name": "saved video duration ~2s",
       "ok": true,
-      "detail": "2.97s"
+      "detail": "2.94s"
     },
     {
       "name": "mic toggles on",
@@ -92,7 +92,7 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_094610.webm 178189B"
+      "detail": "무음캠_20261128_094713.webm 178091B"
     },
     {
       "name": "front camera flip (mirror)",
@@ -153,7 +153,7 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_094603.jpg",
+    "name": "무음캠_20261128_094706.jpg",
     "size": 18077,
     "dims": [
       1080,
@@ -161,8 +161,8 @@
     ]
   },
   "video": {
-    "name": "무음캠_20261128_094607.mp4",
-    "size": 293708,
+    "name": "무음캠_20261128_094710.mp4",
+    "size": 287299,
     "ext": "mp4"
   },
   "pageerrors": [],

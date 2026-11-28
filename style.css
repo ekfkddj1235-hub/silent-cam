@@ -505,11 +505,13 @@ body[data-mode=video][data-rec="1"] .shutter::after{
   top:calc(52px + var(--safe-t));
   transform:translate(-50%,-10px);
   z-index:60;
+  width:max-content;
   max-width:88vw;
   padding:10px 16px;
   border-radius:12px;
   font-size:12.5px;
   line-height:1.45;
+  white-space:pre-line;
   text-align:center;
   color:#f2f6ff;
   background:rgba(24,30,42,.96);

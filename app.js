@@ -294,7 +294,7 @@
     canvas.toBlob(blob => {
       if (!blob) { toast('사진 저장에 실패했어요'); return; }
       addItem(blob, 'photo', null);
-      toast('사진 저장 완료 · 다운로드 폴더', 2400);
+      toast('사진 저장 완료\n휴대폰 다운로드 폴더에 있어요', 2600);
     }, 'image/jpeg', 0.92);
   }
 
@@ -438,7 +438,7 @@
       state.recStream = null;
       if (blob.size > 0) {
         addItem(blob, 'video', poster);
-        toast('동영상 저장 완료 · 다운로드 폴더', 2600);
+        toast('동영상 저장 완료\n휴대폰 다운로드 폴더에 있어요', 2800);
       } else {
         toast('녹화된 영상이 없어요');
       }
@@ -724,7 +724,7 @@
     els.viewerClose.addEventListener('click', closeViewer);
     els.btnSave.addEventListener('click', () => {
       const item = state.items[state.viewerIndex];
-      if (item) { saveItem(item); toast('저장했어요 · 다운로드 폴더 확인'); }
+      if (item) { saveItem(item); toast('저장했어요\n휴대폰 다운로드 폴더에 있어요'); }
     });
     els.btnShare.addEventListener('click', shareCurrent);
 
