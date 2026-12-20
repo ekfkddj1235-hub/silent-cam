@@ -4,15 +4,15 @@
       "name": "camera preview playing",
       "ok": true,
       "detail": {
-        "w": 3840,
-        "h": 2160,
+        "w": 1920,
+        "h": 1080,
         "paused": false
       }
     },
     {
       "name": "default ratio 9:16",
       "ok": true,
-      "detail": "341.0x606.0 ar=0.563"
+      "detail": "346.0x615.0 ar=0.563"
     },
     {
       "name": "ratio switch 1:1",
@@ -27,12 +27,12 @@
     {
       "name": "ratio switch 9:16",
       "ok": true,
-      "detail": "ar=0.563 341.0x606.0"
+      "detail": "ar=0.563 346.0x615.0"
     },
     {
       "name": "ratio switch full",
       "ok": true,
-      "detail": "ar=1.781 cam=3840x2160"
+      "detail": "ar=1.781 cam=1920x1080"
     },
     {
       "name": "filter applies to preview",
@@ -65,14 +65,14 @@
       "detail": "scale=3.000 mode=digital zoom=3x"
     },
     {
-      "name": "hardware zoom used first (2x)",
+      "name": "hardware zoom used first (2x, smooth steps)",
       "ok": true,
-      "detail": "calls=[1, 2] mode=hardware scale=1.000"
+      "detail": "calls=[1, 1.4, 1.7, 1.9, 2] mode=hardware scale=1.000"
     },
     {
       "name": "3x beyond hardware max → hw 2x + digital 1.5x",
       "ok": true,
-      "detail": "calls=[1, 2, 2] mode=hybrid scale=1.500"
+      "detail": "calls=[1, 1.4, 1.7, 1.9, 2, 2] mode=hybrid scale=1.500"
     },
     {
       "name": "0.6x chip appears on wide camera",
@@ -82,7 +82,7 @@
     {
       "name": "0.6x wide zoom applied",
       "ok": true,
-      "detail": "on=['0.6'] calls=[1, 0.6] mode=hardware"
+      "detail": "on=['0.6'] calls=[1.6, 1.3, 1.1, 1, 0.8, 0.7, 0.6] mode=hardware"
     },
     {
       "name": "back to 1x after caps removed",
@@ -90,9 +90,14 @@
       "detail": "mode=off visible=['1', '2', '3'] scale=1.000"
     },
     {
+      "name": "tap shows focus ring · applies pointsOfInterest + single-shot",
+      "ok": true,
+      "detail": "ring={'on': True, 'cx': 174, 'cy': 308.5, 'w': 346, 'h': 615} adv={'pointsOfInterest': [{'x': 0.5, 'y': 0.5}], 'focusMode': 'single-shot'}"
+    },
+    {
       "name": "photo captured & saved",
       "ok": true,
-      "detail": "무음캠_20261128_105000.jpg 26268B (1215, 2160) (stream 3840x2160, want (1215, 2160))"
+      "detail": "무음캠_20261220_225452.jpg 21895B (1080, 1920) (stream 1920x1080, want (1080, 1920))"
     },
     {
       "name": "recent thumbnail shown",
@@ -102,7 +107,7 @@
     {
       "name": "photo 1:1 dims from stream",
       "ok": true,
-      "detail": "(2160, 2160) want (2160, 2160) 54320B"
+      "detail": "(1080, 1080) want (1080, 1080) 19303B"
     },
     {
       "name": "location toggle present · default off",
@@ -112,7 +117,7 @@
     {
       "name": "exif DateTimeOriginal written",
       "ok": true,
-      "detail": "DateTimeOriginal='2026:11:28 10:50:02'"
+      "detail": "DateTimeOriginal='2026:12:20 22:54:53'"
     },
     {
       "name": "location OFF → JPEG has no GPS tags",
@@ -137,22 +142,22 @@
     {
       "name": "GPS refs N/E · altitude tag present",
       "ok": true,
-      "detail": "gps={0: b'\\x02\\x03\\x00\\x00', 1: 'N', 2: (36.0, 1.0, 8.4), 3: 'E', 4: (129.0, 20.0, 34.8), 5: b'\\x00', 7: (1.0, 50.0, 2.0), 29: '2026:11:28'}"
+      "detail": "gps={0: b'\\x02\\x03\\x00\\x00', 1: 'N', 2: (36.0, 1.0, 8.4), 3: 'E', 4: (129.0, 20.0, 34.8), 5: b'\\x00', 7: (13.0, 54.0, 54.0), 29: '2026:12:20'}"
     },
     {
       "name": "location photo keeps DateTimeOriginal",
       "ok": true,
-      "detail": "DateTimeOriginal='2026:11:28 10:50:02'"
+      "detail": "DateTimeOriginal='2026:12:20 22:54:54'"
     },
     {
       "name": "EXIF APP1 sits right after SOI with valid length",
       "ok": true,
-      "detail": "{'soi': 'ffd8', 'app1_first': True, 'length': 356, 'exif_id': 'Exif\\x00\\x00', 'segment_end': 358, 'file_size': 34491}"
+      "detail": "{'soi': 'ffd8', 'app1_first': True, 'length': 356, 'exif_id': 'Exif\\x00\\x00', 'segment_end': 358, 'file_size': 23765}"
     },
     {
       "name": "EXIF photo keeps original pixels",
       "ok": true,
-      "detail": "(1215, 2160) vs off (1215, 2160)"
+      "detail": "(1080, 1920) vs off (1080, 1920)"
     },
     {
       "name": "only the on/off switch is stored (no coordinates)",
@@ -172,17 +177,17 @@
     {
       "name": "test pattern attached to preview",
       "ok": true,
-      "detail": "{'w': 3840, 'h': 2160}"
+      "detail": "{'w': 1920, 'h': 1080}"
     },
     {
       "name": "photo 3x saves center crop",
       "ok": true,
-      "detail": "(1215, 2160)→(1080, 1920) want (1080, 1920) crop-diff=0.3 full-diff=36.3"
+      "detail": "(1080, 1920)→(1080, 1920) want (1080, 1920) crop-diff=0.3 full-diff=78.9"
     },
     {
       "name": "video 3x records center crop",
       "ok": true,
-      "detail": "1080x1920 want (1080, 1920) diff-vs-3x-photo=0.9"
+      "detail": "1080x1920 want (1080, 1920) diff-vs-3x-photo=0.6"
     },
     {
       "name": "camera preview restored at 1x",
@@ -202,17 +207,17 @@
     {
       "name": "video recorded & saved",
       "ok": true,
-      "detail": "무음캠_20261128_105011.mp4 337486B bitrate=16000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640034', 'videoBitsPerSecond': 16000000}]"
+      "detail": "무음캠_20261220_225502.mp4 259157B bitrate=8000000 opts=[{'mimeType': 'video/mp4;codecs=avc1.640028', 'videoBitsPerSecond': 8000000}]"
     },
     {
       "name": "saved video is full quality",
       "ok": true,
-      "detail": "1216x2160 want (1216, 2160) 2.92s"
+      "detail": "1080x1920 want (1080, 1920) 2.77s"
     },
     {
       "name": "saved video duration ~2s",
       "ok": true,
-      "detail": "2.92s"
+      "detail": "2.77s"
     },
     {
       "name": "mic toggles on",
@@ -222,7 +227,12 @@
     {
       "name": "video with mic saved",
       "ok": true,
-      "detail": "무음캠_20261128_105013.webm 181975B"
+      "detail": "무음캠_20261220_225504.webm 128305B"
+    },
+    {
+      "name": "full ratio records camera stream directly (no canvas re-draw)",
+      "ok": true,
+      "detail": "track=7ed41604-af2e-470e-bdd9-00cc46b3673f cam=7ed41604-af2e-470e-bdd9-00cc46b3673f tracks=[{'kind': 'video', 'id': '7ed41604-af2e-470e-bdd9-00cc46b3673f'}] dims=1920x1080 size=137401"
     },
     {
       "name": "front camera flip (mirror)",
@@ -240,9 +250,9 @@
       "detail": "200 application/manifest+json"
     },
     {
-      "name": "cache version bumped (?v=4 · silent-cam-v4)",
+      "name": "cache version bumped (?v=5 · silent-cam-v5)",
       "ok": true,
-      "detail": "{'css': '4', 'app': '4', 'cache': '4'}"
+      "detail": "{'css': '5', 'app': '5', 'cache': '5'}"
     },
     {
       "name": "service worker active",
@@ -262,32 +272,32 @@
     {
       "name": "shutter fully on screen",
       "ok": true,
-      "detail": "y=743 bottom=821 h=844"
+      "detail": "y=746 bottom=824 h=844"
     },
     {
       "name": "zoom bar inside frame · above shutter (390)",
       "ok": true,
-      "detail": "x=138 right=252 w=114 zbottom=643 fx=24.5 fright=365.5 fw=341 stop=743 iw=390"
+      "detail": "x=138 right=252 w=114 zbottom=652 fx=22 fright=368 fw=346 stop=746 iw=390"
     },
     {
       "name": "location toggle on top bar (390)",
       "ok": true,
-      "detail": "x=282.3 right=338 y=8 w=55.7 h=28 hLeft=348 mRight=272.3 iw=390 ih=844"
+      "detail": "x=280.3 right=338 y=8 w=57.7 h=28 hLeft=348 mRight=270.3 iw=390 ih=844"
     },
     {
       "name": "small screen 360x640 fits",
       "ok": true,
-      "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 617}"
+      "detail": "{'sw': 360, 'iw': 360, 'sh': 640, 'ih': 640, 'b': 620}"
     },
     {
       "name": "zoom bar fits 360px screen",
       "ok": true,
-      "detail": "x=129.5 right=230.5 w=101 fx=62.5 fright=297.5 fw=235 iw=360"
+      "detail": "x=129.5 right=230.5 w=101 fx=60 fright=300 fw=240 iw=360"
     },
     {
       "name": "zoom bar fits 360px with all 4 chips",
       "ok": true,
-      "detail": "x=111.7 right=248.3 w=136.7 fx=62.5 fright=297.5 fw=235 iw=360"
+      "detail": "x=111.7 right=248.3 w=136.7 fx=60 fright=300 fw=240 iw=360"
     },
     {
       "name": "location toggle fits 360px top bar",
@@ -313,22 +323,22 @@
   "errors": [],
   "console": [],
   "photo": {
-    "name": "무음캠_20261128_105000.jpg",
-    "size": 26268,
+    "name": "무음캠_20261220_225452.jpg",
+    "size": 21895,
     "dims": [
-      1215,
-      2160
+      1080,
+      1920
     ]
   },
   "exif": {
     "off": {
       "gps": [],
-      "datetime": "2026:11:28 10:50:02"
+      "datetime": "2026:12:20 22:54:53"
     },
     "on": {
       "lat": 36.019,
       "lon": 129.34300000000002,
-      "datetime": "2026:11:28 10:50:02",
+      "datetime": "2026:12:20 22:54:54",
       "gps_tags": [
         0,
         1,
@@ -343,27 +353,40 @@
   },
   "zoom_photo": {
     "one": [
-      1215,
-      2160
+      1080,
+      1920
     ],
     "three": [
       1080,
       1920
     ],
-    "crop_diff": 0.35,
-    "full_diff": 36.29
+    "crop_diff": 0.25,
+    "full_diff": 78.85
   },
   "zoom_video": {
     "dims": [
       1080,
       1920
     ],
-    "diff": 0.9
+    "diff": 0.59
   },
   "video": {
-    "name": "무음캠_20261128_105011.mp4",
-    "size": 337486,
+    "name": "무음캠_20261220_225502.mp4",
+    "size": 259157,
     "ext": "mp4"
+  },
+  "direct_video": {
+    "tracks": [
+      {
+        "kind": "video",
+        "id": "7ed41604-af2e-470e-bdd9-00cc46b3673f"
+      }
+    ],
+    "dims": [
+      1920,
+      1080
+    ],
+    "size": 137401
   },
   "pageerrors": [],
   "all_passed": true

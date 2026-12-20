@@ -10,6 +10,7 @@
     frame: $('#frame'),
     stage: $('#stage'),
     flash: $('#flash'),
+    focusRing: $('#focusRing'),
     recBadge: $('#recBadge'),
     recTime: $('#recTime'),
     camError: $('#camError'),
@@ -50,18 +51,19 @@
     '1:1': [1080, 1080],
   };
 
-  // 화질 상한 — 사진은 원본 스트림 픽셀을 그대로(긴 변 3840px까지), 동영상은 2K(1440p) 스트림이면 1440×2560까지.
-  const PHOTO_MAX_LONG = 3840;
-  const VIDEO_MAX_LONG = 2560;
-  const VIDEO_FULL_MAX_LONG = 1920;
-  // 녹화 비트레이트: 16Mbps를 먼저, 안 되면 10Mbps, 그래도 안 되면 브라우저 기본값.
-  const BITRATES = [16000000, 10000000, 0];
+  // 1080p·30fps 기준 — 미리보기·사진·영상 모두 긴 변 1920px 안에서 처리해 발열과 버벅임을 줄인다.
+  const PHOTO_MAX_LONG = 1920;
+  const VIDEO_MAX_LONG = 1920;
+  const PHOTO_QUALITY = 0.92;
+  const REC_FPS = 30;
+  // 하드웨어 인코더가 편하게 소화하는 1080p30 비트레이트: 8Mbps → 6Mbps → 브라우저 기본값.
+  const VIDEO_BITRATES = [8000000, 6000000, 0];
 
-  // 기기가 허용하는 가장 높은 카메라 해상도를 4K → 2K → 1080p 순으로 요청한다.
+  // 미리보기가 끊기지 않도록 4K/2K는 요구하지 않고 1080p → 720p → 기본 순으로만 연다.
   const RES_LADDER = [
-    { width: 3840, height: 2160 },
-    { width: 2560, height: 1440 },
-    { width: 1920, height: 1080 },
+    { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } },
+    { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    { width: { ideal: 1920 }, height: { ideal: 1080 } },
   ];
 
   // 화면 필터 (미리보기 CSS filter ↔ 캔버스 ctx.filter 동일 문자열)
@@ -88,15 +90,22 @@
     hwZoom: 1,        // 기기(하드웨어) 줌으로 실제 적용된 배율
     digital: 1,       // 하드웨어로 못 채운 나머지를 프리뷰·저장 캔버스 크롭으로 처리하는 배율
     zoomCaps: null,
+    zoomToken: 0,
+    camToken: 0,
+    capturing: false,
     recording: false,
     stream: null,
     audioStream: null,
     recorder: null,
     recStream: null,
+    recMode: '',
+    recStopDraw: null,
     chunks: [],
     recStart: 0,
     recTimer: null,
     rafId: 0,
+    rvfcId: 0,
+    focusTimer: 0,
     items: [],
     viewerIndex: 0,
     starting: false,
@@ -165,7 +174,7 @@
     return frameCrop(vw, vh, ar);
   }
 
-  // 사진 저장 크기 — 크롭한 원본 픽셀을 그대로 살리고(최소 규격까지만 확대), 긴 변 3840px에서 멈춘다.
+  // 사진 저장 크기 — 크롭한 스트림 픽셀을 그대로 살리고(최소 규격까지만 확대), 긴 변 1920px(1080p)에서 멈춘다.
   function outputSize() {
     const { w: vw, h: vh } = streamSize();
     if (!vw || !vh) return { w: 0, h: 0 };
@@ -180,21 +189,15 @@
     return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
   }
 
-  // 2K(1440p) 이상 스트림이 들어오는지.
-  function isQhdStream() {
-    const { w: vw, h: vh } = streamSize();
-    return !!vw && !!vh && Math.min(vw, vh) >= 1440;
-  }
-
   function streamLabel() {
     const { w: vw, h: vh } = streamSize();
     const short = Math.min(vw, vh);
-    if (short >= 2000) return '4K';
-    if (short >= 1440) return '2K';
+    if (short >= 1000) return '1080p';
+    if (short >= 700) return '720p';
     return '';
   }
 
-  // 동영상 녹화 캔버스 크기 — 2K 스트림이면 9:16 기준 1440×2560까지, 1080p 스트림이면 1080×1920.
+  // 캔버스로 녹화할 때의 크기 — 비율 크롭·디지털 배율을 반영하고 긴 변을 1920px(1080p)로 제한한다.
   function videoSize() {
     const { w: vw, h: vh } = streamSize();
     if (!vw || !vh) return { w: 0, h: 0 };
@@ -202,10 +205,7 @@
     const cropLong = Math.max(crop.sw, crop.sh);
     const min = RATIO_OUT[state.ratio];
     let k = min ? Math.max(1, Math.max(min[0], min[1]) / cropLong) : 1;
-    const cap = state.ratio === 'full'
-      ? VIDEO_FULL_MAX_LONG
-      : (isQhdStream() ? VIDEO_MAX_LONG : Math.max(min ? Math.max(min[0], min[1]) : 0, 1920));
-    if (cropLong * k > cap) k = cap / cropLong;
+    if (cropLong * k > VIDEO_MAX_LONG) k = VIDEO_MAX_LONG / cropLong;
     return { w: even(crop.sw * k), h: even(crop.sh * k) };
   }
 
@@ -263,11 +263,18 @@
 
   /* -------------------------------------------------- camera */
 
+  function stopTracks(stream) {
+    if (!stream) return;
+    try { stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} }); } catch (e) {}
+  }
+
+  // 이전 스트림의 트랙을 모두 stop() 해 카메라 락·메모리를 확실히 풀어 준다.
   function releaseStream() {
     if (state.stream) {
-      state.stream.getTracks().forEach(t => { try { t.stop(); } catch (e) {} });
+      stopTracks(state.stream);
       state.stream = null;
     }
+    try { els.preview.pause(); } catch (e) {}
     els.preview.srcObject = null;
   }
 
@@ -307,19 +314,14 @@
       name === 'NotReadableError' || name === 'TrackStartError';
   }
 
-  // 4K → 2K → 1080p → 해상도 미지정 순으로 시도해 기기가 허용하는 가장 높은 화질로 연다.
+  // 1080p → 720p → 해상도 미지정 순으로 시도한다. 4K/2K는 요청하지 않아 미리보기가 끊기지 않는다.
   async function openCameraStream() {
     let lastErr = null;
     for (let i = 0; i < RES_LADDER.length; i++) {
       const r = RES_LADDER[i];
       try {
         return await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: state.facing,
-            width: { ideal: r.width },
-            height: { ideal: r.height },
-            frameRate: { ideal: 30 },
-          },
+          video: Object.assign({ facingMode: state.facing }, r),
           audio: false,
         });
       } catch (err) {
@@ -395,8 +397,34 @@
     document.body.dataset.zoomMode = mode;
   }
 
+  function sleep(ms) {
+    return new Promise(res => setTimeout(res, ms));
+  }
+
+  // 하드웨어 줌을 몇 단계로 나눠 짧게 움직여 일반 카메라처럼 부드럽게 전환한다.
+  async function animateHwZoom(track, from, to, caps, token) {
+    const start = clampNum(from, caps.min, caps.max);
+    if (Math.abs(to - start) < 0.001) {
+      try { await track.applyConstraints({ advanced: [{ zoom: to }] }); return true; } catch (e) { return false; }
+    }
+    const steps = 5;
+    let prev = null;
+    for (let i = 1; i <= steps; i++) {
+      if (token !== state.zoomToken) return true; // 새 배율 클릭이 이어받는다
+      const p = i / steps;
+      const eased = 1 - Math.pow(1 - p, 2.2);
+      const v = i === steps ? to : quantizeZoom(start + (to - start) * eased, caps);
+      if (v !== prev) {
+        try { await track.applyConstraints({ advanced: [{ zoom: v }] }); } catch (e) { return false; }
+        prev = v;
+      }
+      if (i < steps) await sleep(26);
+    }
+    return true;
+  }
+
   // 배율을 적용한다. 하드웨어 줌이 있으면 먼저 쓰고, 남는 배율(또는 하드웨어가 없을 때 전부)은
-  // 디지털 줌(프리뷰 scale + 저장 캔버스 크롭)으로 채운다.
+  // 디지털 줌(프리뷰 scale + 저장 캔버스 크롭)으로 채운다. 미리보기 scale 전환은 CSS transition이 맡는다.
   async function applyZoom(level, opts) {
     const silent = !!(opts && opts.silent);
     let want = Number(level);
@@ -413,45 +441,58 @@
     }
     if (!caps && want < 1) want = 1;
 
-    let applied = 1;
+    const token = ++state.zoomToken;
+    let target = 1;
     if (track && caps) {
       // 기기 범위를 넘는 배율은 최대치까지 하드웨어로, 나머지는 디지털로.
       const hwWant = want < 1 ? want : Math.min(want, caps.max);
-      const hwTarget = quantizeZoom(Math.max(hwWant, caps.min), caps);
-      try {
-        await track.applyConstraints({ advanced: [{ zoom: hwTarget }] });
-        applied = hwTarget;
-      } catch (e) {
-        // 하드웨어 줌이 거부되면 1로 되돌리고 전부 디지털로 처리한다.
-        applied = 1;
-        try { await track.applyConstraints({ advanced: [{ zoom: 1 }] }); } catch (e2) {}
+      target = quantizeZoom(Math.max(hwWant, caps.min), caps);
+    }
+
+    if (track && caps) {
+      let ok = false;
+      try { ok = await animateHwZoom(track, state.hwZoom || 1, target, caps, token); } catch (e) { ok = false; }
+      if (token !== state.zoomToken) return;
+      if (!ok) {
+        // 중간 단계가 거부되면 한 번에 적용해 보고, 그래도 안 되면 전부 디지털로 처리한다.
+        try { await track.applyConstraints({ advanced: [{ zoom: target }] }); ok = true; } catch (e) { ok = false; }
+      }
+      if (!ok) {
+        target = 1;
+        try { await track.applyConstraints({ advanced: [{ zoom: quantizeZoom(1, caps) }] }); } catch (e2) {}
       }
     } else if (track && state.hwZoom !== 1) {
       // 카메라를 바꿔 줌 캡이 사라진 경우 등 — 이전에 건 하드웨어 배율을 푼다.
       try { await track.applyConstraints({ advanced: [{ zoom: 1 }] }); } catch (e) {}
+      target = 1;
     }
 
     state.zoom = want;
-    state.hwZoom = applied;
-    state.digital = clampNum(want / applied, 1, ZOOM_DIGITAL_MAX);
+    state.hwZoom = target;
+    state.digital = clampNum(want / target, 1, ZOOM_DIGITAL_MAX);
     updateZoomUI();
     updateMeta();
   }
 
   async function startCamera() {
+    const token = ++state.camToken;
+    state.starting = true;
     hideError();
     releaseStream();
     state.hwZoom = 1;
+    state.digital = 1;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      state.starting = false;
       showError('이 브라우저에서는 카메라를 쓸 수 없어요.\nhttps:// 주소인지 확인해 주세요.');
       return false;
     }
-    state.starting = true;
     try {
       const stream = await openCameraStream();
+      if (token !== state.camToken) { stopTracks(stream); return false; }
       state.stream = stream;
       state.hwZoom = 1;
       await tuneVideoTrack(stream.getVideoTracks()[0]);
+      if (token !== state.camToken) { stopTracks(stream); if (state.stream === stream) state.stream = null; return false; }
       els.preview.srcObject = stream;
       els.preview.classList.toggle('mirror', state.facing === 'user');
       const myStream = stream;
@@ -464,10 +505,11 @@
       });
       try { await els.preview.play(); } catch (e) {}
       layout();
-      await applyZoom(state.zoom, { silent: true });
       state.starting = false;
+      await applyZoom(state.zoom, { silent: true });
       return true;
     } catch (err) {
+      if (token !== state.camToken) return false;
       state.starting = false;
       handleCamError(err);
       return false;
@@ -476,10 +518,11 @@
 
   async function flipCamera() {
     if (state.recording) { toast('녹화를 멈춘 뒤에 전환할 수 있어요'); return; }
+    if (state.starting) return;
     const before = state.facing;
     const next = before === 'environment' ? 'user' : 'environment';
     state.facing = next;
-    const ok = await startCamera();
+    const ok = await startCamera(); // startCamera가 이전 스트림 트랙을 모두 stop() 한 뒤 새로 연다
     if (!ok) {
       state.facing = before;
       toast('이 카메라로는 전환할 수 없어요');
@@ -499,39 +542,79 @@
     try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {}
   }
 
-  function takePhoto() {
-    const { w: vw, h: vh } = streamSize();
-    if (!vw || !vh) { toast('카메라 준비 중이에요. 잠깐만 기다려 주세요'); return; }
-    const shotAt = new Date();
+  function canvasToJpegBlob(canvas, quality) {
+    if (canvas.convertToBlob) {
+      try { return canvas.convertToBlob({ type: 'image/jpeg', quality }).catch(() => null); } catch (e) { return Promise.resolve(null); }
+    }
+    return new Promise(resolve => {
+      try { canvas.toBlob(b => resolve(b), 'image/jpeg', quality); } catch (e) { resolve(null); }
+    });
+  }
 
-    const size = outputSize();
-    const canvas = document.createElement('canvas');
-    canvas.width = size.w;
-    canvas.height = size.h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) { toast('사진을 만들 수 없어요'); return; }
+  // 프레임 복사(createImageBitmap)와 JPEG 인코딩을 비동기로 돌려 셔터 때 화면이 멈추지 않게 한다.
+  async function renderPhotoBlob(vw, vh, crop, size, css) {
+    const mirror = state.facing === 'user';
+    const sx = clampNum(Math.round(crop.sx), 0, Math.max(0, vw - 1));
+    const sy = clampNum(Math.round(crop.sy), 0, Math.max(0, vh - 1));
+    const sw = Math.max(1, Math.min(vw - sx, Math.round(crop.sw)));
+    const sh = Math.max(1, Math.min(vh - sy, Math.round(crop.sh)));
 
-    const crop = cropRect(state.ratio, vw, vh);
+    let bitmap = null;
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(els.preview, sx, sy, sw, sh, {
+          resizeWidth: size.w, resizeHeight: size.h, resizeQuality: 'high',
+        });
+      } catch (e) { bitmap = null; }
+    }
+
+    const useOffscreen = !css && typeof OffscreenCanvas !== 'undefined';
+    let canvas;
+    if (useOffscreen) {
+      canvas = new OffscreenCanvas(size.w, size.h);
+    } else {
+      canvas = document.createElement('canvas');
+      canvas.width = size.w;
+      canvas.height = size.h;
+    }
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) { if (bitmap && bitmap.close) { try { bitmap.close(); } catch (e) {} } return null; }
+
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, size.w, size.h);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    const css = filterCss();
     if (css) ctx.filter = css;
-
     ctx.save();
-    if (state.facing === 'user') {
+    if (mirror) {
       ctx.translate(size.w, 0);
       ctx.scale(-1, 1);
     }
     try {
-      ctx.drawImage(els.preview, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, size.w, size.h);
+      if (bitmap) ctx.drawImage(bitmap, 0, 0, size.w, size.h);
+      else ctx.drawImage(els.preview, sx, sy, sw, sh, 0, 0, size.w, size.h);
     } catch (e) {}
     ctx.restore();
-    flash();
-    buzz(12);
+    if (bitmap && bitmap.close) { try { bitmap.close(); } catch (e) {} }
+    return canvasToJpegBlob(canvas, PHOTO_QUALITY);
+  }
 
-    canvas.toBlob(async blob => {
+  async function takePhoto() {
+    if (state.capturing) return;
+    const { w: vw, h: vh } = streamSize();
+    if (!vw || !vh) { toast('카메라 준비 중이에요. 잠깐만 기다려 주세요'); return; }
+    state.capturing = true;
+    const shotAt = new Date();
+    flash();
+    buzz(10);
+    els.btnShutter.classList.remove('snap');
+    void els.btnShutter.offsetWidth;
+    els.btnShutter.classList.add('snap');
+
+    try {
+      const size = outputSize();
+      const crop = cropRect(state.ratio, vw, vh);
+      const blob = await renderPhotoBlob(vw, vh, crop, size, filterCss());
       if (!blob) { toast('사진 저장에 실패했어요'); return; }
       let out = blob;
       let withGeo = false;
@@ -544,23 +627,106 @@
       }
       addItem(out, 'photo', null);
       toast('사진 저장 완료 (' + size.w + '×' + size.h + ')' + (withGeo ? ' · 📍 위치' : '') +
-        '\n휴대폰 다운로드 폴더에 있어요', 2600);
-    }, 'image/jpeg', 0.96);
+        '\n휴대폰 다운로드 폴더에 있어요', 2500);
+    } finally {
+      state.capturing = false;
+    }
+  }
+
+  /* -------------------------------------------------- tap to focus */
+
+  function showFocusRing(clientX, clientY) {
+    const ring = els.focusRing;
+    if (!ring) return;
+    const rect = els.frame.getBoundingClientRect();
+    const x = clampNum(clientX - rect.left, 14, Math.max(14, rect.width - 14));
+    const y = clampNum(clientY - rect.top, 14, Math.max(14, rect.height - 14));
+    ring.style.left = x + 'px';
+    ring.style.top = y + 'px';
+    ring.classList.remove('on');
+    void ring.offsetWidth;
+    ring.classList.add('on');
+  }
+
+  // 화면에서 누른 곳을 영상 프레임의 정규화 좌표(0~1)로 바꾼다(비율 크롭·디지털 줌·전면 반전 반영).
+  function tapPointToVideo(clientX, clientY) {
+    const rect = els.frame.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const fx = clampNum((clientX - rect.left) / rect.width, 0, 1);
+    const fy = clampNum((clientY - rect.top) / rect.height, 0, 1);
+    const { w: vw, h: vh } = streamSize();
+    if (!vw || !vh) return null;
+    const crop = cropRect(state.ratio, vw, vh);
+    let vx = crop.sx + fx * crop.sw;
+    if (state.facing === 'user') vx = vw - vx;
+    const vy = crop.sy + fy * crop.sh;
+    return { x: clampNum(vx / vw, 0, 1), y: clampNum(vy / vh, 0, 1) };
+  }
+
+  async function focusAt(pt) {
+    const track = currentTrack();
+    if (!track || !track.applyConstraints) return;
+    let caps = null;
+    try { caps = track.getCapabilities ? track.getCapabilities() : null; } catch (e) { return; }
+    if (!caps) return;
+    const modes = Array.isArray(caps.focusMode) ? caps.focusMode : (caps.focusMode ? [caps.focusMode] : []);
+    if (!modes.length) return; // 이 기기는 포커스 제어를 지원하지 않는다 — 링만 보여 준다
+    const poi = [{ x: Number(pt.x.toFixed(4)), y: Number(pt.y.toFixed(4)) }];
+    const canSingle = modes.indexOf('single-shot') >= 0;
+    const adv = { pointsOfInterest: poi };
+    if (canSingle) adv.focusMode = 'single-shot';
+    try {
+      await track.applyConstraints({ advanced: [adv] });
+    } catch (e) {
+      try { await track.applyConstraints({ advanced: [{ pointsOfInterest: poi }] }); } catch (e2) { return; }
+    }
+    if (canSingle) {
+      clearTimeout(state.focusTimer);
+      const myTrack = track;
+      state.focusTimer = setTimeout(() => {
+        if (currentTrack() !== myTrack) return;
+        try {
+          const p = myTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+          if (p && p.catch) p.catch(() => {});
+        } catch (e) {}
+      }, 1100);
+    }
+  }
+
+  function handleStageTap(ev) {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const t = ev.target;
+    if (t && t.closest && t.closest('button, input, .cam-error, .zoom')) return;
+    showFocusRing(ev.clientX, ev.clientY);
+    const pt = tapPointToVideo(ev.clientX, ev.clientY);
+    if (pt) { focusAt(pt).catch(() => {}); }
   }
 
   /* -------------------------------------------------- video */
 
-  function pickMime(hasAudio, hiRes) {
+  function pickMime(hasAudio) {
     if (typeof MediaRecorder === 'undefined') return '';
+    // 1080p30 하드웨어 인코딩에 맞는 H.264(AVC) 프로파일을 먼저 고른다(High → Main → Baseline @ Level 4.0).
+    const avc = [
+      'video/mp4;codecs=avc1.640028',
+      'video/mp4;codecs=avc1.4D4028',
+      'video/mp4;codecs=avc1.42E028',
+      'video/mp4;codecs=avc1.42E01E',
+    ];
     // 오디오가 있으면 오디오까지 담을 수 있는 조합을 먼저 고른다(없는 코덱에 오디오 트랙을 넣으면 녹화가 실패한다).
-    const hiProfile = hiRes ? ['video/mp4;codecs=avc1.640034', 'video/mp4;codecs=avc1.640033'] : [];
-    const withAudio = hiProfile.map(c => c + ',mp4a.40.2').concat([
-      'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
-      'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus',
-      'video/webm;codecs=vp9', 'video/webm']);
-    const noAudio = hiProfile.concat([
-      'video/mp4;codecs=avc1.42E01E', 'video/mp4',
-      'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']);
+    const withAudio = avc.map(c => c + ',mp4a.40.2').concat([
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ]);
+    const noAudio = avc.concat([
+      'video/mp4',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ]);
     const list = hasAudio ? withAudio : noAudio;
     for (let i = 0; i < list.length; i++) {
       try { if (MediaRecorder.isTypeSupported(list[i])) return list[i]; } catch (e) {}
@@ -585,25 +751,23 @@
     }
   }
 
+  // 캔버스에 현재 프리뷰 프레임을 그린다(캔버스 녹화 폴백·포스터용). 영상용이라 보간 화질은 'medium'.
   function drawFrameTo(ctx, w, h) {
     const { w: vw, h: vh } = streamSize();
+    if (!vw || !vh) return;
+    const crop = frameCrop(vw, vh, w / h);
+    const css = filterCss();
     ctx.save();
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, w, h);
-    if (vw && vh) {
-      const crop = frameCrop(vw, vh, w / h);
-      const css = filterCss();
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.filter = css || 'none';
-      if (state.facing === 'user') {
-        ctx.translate(w, 0);
-        ctx.scale(-1, 1);
-      }
-      try {
-        ctx.drawImage(els.preview, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
-      } catch (e) {}
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'medium';
+    ctx.filter = css || 'none';
+    if (state.facing === 'user') {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
     }
+    try {
+      ctx.drawImage(els.preview, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
+    } catch (e) {}
     ctx.restore();
   }
 
@@ -614,12 +778,156 @@
       const ph = Math.max(1, Math.round(pw * h / w));
       c.width = pw;
       c.height = ph;
-      const cx = c.getContext('2d');
+      const cx = c.getContext('2d', { alpha: false });
       drawFrameTo(cx, pw, ph);
       return c.toDataURL('image/jpeg', 0.6);
     } catch (e) {
       return null;
     }
+  }
+
+  // 캔버스 리드로우 없이 카메라 스트림을 그대로 녹화할 수 있는지.
+  // 기본 상태(비율 일치 · 후면 · 기본 필터 · 디지털 줌 없음)에서는 스트림을 바로 하드웨어 인코더로 녹화한다.
+  function canRecordDirect() {
+    const { w: vw, h: vh } = streamSize();
+    if (!vw || !vh) return false;
+    if (state.facing === 'user') return false;                       // 미리보기 좌우 반전을 담으려면 캔버스가 필요
+    if (state.digital > 1.0001) return false;                        // 디지털 줌 크롭이 필요
+    if (state.filter !== 'plain' || state.brightness) return false;  // 필터·밝기 보정이 필요
+    if (state.ratio === 'full') return true;
+    return Math.abs((vw / vh) - aspectOf(state.ratio, vw, vh)) <= 0.02;
+  }
+
+  function startRecorderOn(stream, audioTrack, direct, w, h, poster) {
+    const mime = pickMime(!!audioTrack);
+    let recorder = null;
+
+    for (let i = 0; i < VIDEO_BITRATES.length; i++) {
+      const bps = VIDEO_BITRATES[i];
+      const opts = {};
+      if (mime) opts.mimeType = mime;
+      if (bps) {
+        opts.videoBitsPerSecond = bps;
+        if (audioTrack) opts.audioBitsPerSecond = 128000;
+      }
+      let cand = null;
+      try {
+        cand = (mime || bps) ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
+      } catch (e) {
+        cand = null;
+      }
+      if (!cand) continue;
+
+      cand.ondataavailable = ev => {
+        if (ev.data && ev.data.size) state.chunks.push(ev.data);
+      };
+      cand.onerror = () => { toast('녹화 중 문제가 생겼어요'); };
+      cand.onstop = () => {
+        const type = (cand.mimeType || mime || 'video/webm');
+        const blob = new Blob(state.chunks, { type: type });
+        state.chunks = [];
+        if (state.recStopDraw) { try { state.recStopDraw(); } catch (e) {} state.recStopDraw = null; }
+        if (!direct) {
+          try { stream.getVideoTracks().forEach(t => t.stop()); } catch (e) {}
+        }
+        state.recStream = null;
+        state.recMode = '';
+        if (blob.size > 0) {
+          addItem(blob, 'video', poster);
+          toast('동영상 저장 완료 (' + w + '×' + h + ')\n휴대폰 다운로드 폴더에 있어요', 2600);
+        } else {
+          toast('녹화된 영상이 없어요');
+        }
+      };
+
+      state.chunks = [];
+      try {
+        cand.start(1000);
+      } catch (e) {
+        continue;
+      }
+      recorder = cand;
+      break;
+    }
+    return recorder;
+  }
+
+  // 카메라 스트림을 그대로 MediaRecorder에 넘긴다 — 프레임 복사·캔버스 리드로우가 없어 하드웨어 인코더로 바로 간다.
+  function tryStartDirectRecorder(audioTrack) {
+    const track = currentTrack();
+    if (!track) return false;
+    const { w: vw, h: vh } = streamSize();
+    const stream = new MediaStream([track]);
+    if (audioTrack) { try { stream.addTrack(audioTrack); } catch (e) {} }
+    const rec = startRecorderOn(stream, audioTrack, true, vw, vh, makePoster(vw, vh));
+    if (!rec) return false;
+    state.recorder = rec;
+    state.recStream = stream;
+    state.recMode = 'direct';
+    return true;
+  }
+
+  // 비율 크롭·필터·반전·디지털 줌이 필요할 때만 쓰는 캔버스 녹화 폴백(최대 1080p, 새 카메라 프레임마다 1회만 그림).
+  function tryStartCanvasRecorder(audioTrack) {
+    const size = videoSize();
+    if (!size.w || !size.h) return false;
+    const w = size.w;
+    const h = size.h;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) return false;
+
+    drawFrameTo(ctx, w, h);
+    const poster = makePoster(w, h);
+
+    let stream;
+    try {
+      stream = canvas.captureStream(REC_FPS);
+    } catch (e) {
+      return false;
+    }
+    if (audioTrack) { try { stream.addTrack(audioTrack); } catch (e) {} }
+
+    // 화면 주사율(60/120Hz)이 아니라 새 카메라 프레임이 들어올 때(약 30fps)만 다시 그린다.
+    let alive = true;
+    const video = els.preview;
+    const stopDraw = () => {
+      alive = false;
+      if (state.rafId) { cancelAnimationFrame(state.rafId); state.rafId = 0; }
+      if (state.rvfcId && video.cancelVideoFrameCallback) {
+        try { video.cancelVideoFrameCallback(state.rvfcId); } catch (e) {}
+        state.rvfcId = 0;
+      }
+    };
+    const onFrame = () => {
+      if (!alive) return;
+      drawFrameTo(ctx, w, h);
+      if (video.requestVideoFrameCallback) {
+        state.rvfcId = video.requestVideoFrameCallback(onFrame);
+      } else {
+        state.rafId = requestAnimationFrame(onFrame);
+      }
+    };
+    if (video.requestVideoFrameCallback) {
+      state.rvfcId = video.requestVideoFrameCallback(onFrame);
+    } else {
+      state.rafId = requestAnimationFrame(onFrame);
+    }
+    state.recStopDraw = stopDraw;
+
+    const rec = startRecorderOn(stream, audioTrack, false, w, h, poster);
+    if (!rec) {
+      stopDraw();
+      state.recStopDraw = null;
+      try { stream.getVideoTracks().forEach(t => t.stop()); } catch (e) {}
+      return false;
+    }
+    state.recorder = rec;
+    state.recStream = stream;
+    state.recMode = 'canvas';
+    return true;
   }
 
   async function startRecording() {
@@ -639,119 +947,25 @@
       if (audio) audioTrack = audio.getAudioTracks()[0] || null;
     }
 
-    // 먼저 기기·스트림에 맞는 최고 해상도로, 실패하면 1080×1920으로 자동 폴백.
-    const primary = videoSize();
-    const plans = [{ w: primary.w, h: primary.h }];
-    if (primary.w !== 1080 || primary.h !== 1920) plans.push({ w: 1080, h: 1920 });
-
     let started = false;
-    for (let i = 0; i < plans.length && !started; i++) {
-      started = tryStartRecorder(plans[i].w, plans[i].h, audioTrack);
-    }
+    if (canRecordDirect()) started = tryStartDirectRecorder(audioTrack);
+    if (!started) started = tryStartCanvasRecorder(audioTrack);
+
     clearTimeout(guard);
     state.startingRec = false;
     if (!started) { toast('녹화를 시작할 수 없어요'); return; }
 
+    state.recording = true;
     state.recStart = performance.now();
     startTimer();
     setRecordingUI(true);
     buzz(18);
   }
 
-  // 한 가지 해상도로 녹화를 시작해 본다. 비트레이트 16Mbps → 10Mbps → 기본값 순으로 시도.
-  function tryStartRecorder(w, h, audioTrack) {
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return false;
-
-    drawFrameTo(ctx, w, h);
-    const poster = makePoster(w, h);
-
-    let stream;
-    try {
-      stream = canvas.captureStream(30);
-    } catch (e) {
-      return false;
-    }
-
-    let track = audioTrack;
-    if (track) {
-      try { stream.addTrack(track); } catch (e) { track = null; }
-    }
-
-    const mime = pickMime(!!track, Math.max(w, h) > 1920);
-    let recorder = null;
-
-    for (let i = 0; i < BITRATES.length; i++) {
-      const bps = BITRATES[i];
-      const opts = {};
-      let hasOpts = false;
-      if (mime) { opts.mimeType = mime; hasOpts = true; }
-      if (bps) {
-        opts.videoBitsPerSecond = bps;
-        if (track) opts.audioBitsPerSecond = 128000;
-        hasOpts = true;
-      }
-      let cand = null;
-      try {
-        cand = hasOpts ? new MediaRecorder(stream, opts) : new MediaRecorder(stream);
-      } catch (e) {
-        cand = null;
-      }
-      if (!cand) continue;
-
-      cand.ondataavailable = ev => {
-        if (ev.data && ev.data.size) state.chunks.push(ev.data);
-      };
-      cand.onerror = () => { toast('녹화 중 문제가 생겼어요'); };
-      cand.onstop = () => {
-        const type = (cand.mimeType || mime || 'video/webm');
-        const blob = new Blob(state.chunks, { type: type });
-        state.chunks = [];
-        try { stream.getVideoTracks().forEach(t => t.stop()); } catch (e) {}
-        state.recStream = null;
-        if (blob.size > 0) {
-          addItem(blob, 'video', poster);
-          toast('동영상 저장 완료 (' + w + '×' + h + ')\n휴대폰 다운로드 폴더에 있어요', 2800);
-        } else {
-          toast('녹화된 영상이 없어요');
-        }
-      };
-
-      state.chunks = [];
-      try {
-        cand.start(1000);
-      } catch (e) {
-        continue;
-      }
-      recorder = cand;
-      break;
-    }
-
-    if (!recorder) {
-      try { stream.getVideoTracks().forEach(t => t.stop()); } catch (e) {}
-      return false;
-    }
-
-    state.recording = true;
-    state.recorder = recorder;
-    state.recStream = stream;
-
-    const loop = () => {
-      if (!state.recording) return;
-      drawFrameTo(ctx, w, h);
-      state.rafId = requestAnimationFrame(loop);
-    };
-    loop();
-    return true;
-  }
-
   function stopRecording() {
     if (!state.recording) return;
     state.recording = false;
-    cancelAnimationFrame(state.rafId);
+    if (state.recStopDraw) { try { state.recStopDraw(); } catch (e) {} state.recStopDraw = null; }
     stopTimer();
     setRecordingUI(false);
     try {
@@ -1315,7 +1529,9 @@
     const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
     if (!secure) return;
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+        .then(reg => { try { reg.update(); } catch (e) {} })
+        .catch(() => {});
     });
   }
 
@@ -1364,6 +1580,7 @@
 
     els.preview.addEventListener('loadedmetadata', layout);
     els.preview.addEventListener('resize', layout);
+    els.frame.addEventListener('pointerdown', handleStageTap);
 
     let resizeTimer = 0;
     const onResize = () => {

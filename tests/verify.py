@@ -78,27 +78,26 @@ def even(n):
 
 
 def expected_photo_dims(vw, vh, ratio, zoom=1.0):
-    """사진은 크롭한 원본 픽셀을 유지(최소 규격까지만 확대), 긴 변 3840px 제한."""
+    """사진은 크롭한 스트림 픽셀을 유지(최소 규격까지만 확대), 긴 변 1920px(1080p) 제한."""
     sw, sh = cropped(vw, vh, ratio)
     sw, sh = sw / zoom, sh / zoom
     k = max(1.0, RATIO_MIN[ratio] / max(sw, sh))
     w, h = sw * k, sh * k
     long = max(w, h)
-    if long > 3840:
-        w *= 3840 / long
-        h *= 3840 / long
+    if long > 1920:
+        w *= 1920 / long
+        h *= 1920 / long
     return (round(w), round(h))
 
 
 def expected_video_dims(vw, vh, ratio, zoom=1.0):
-    """2K(1440p) 스트림이면 9:16 1440×2560까지, 1080p면 1080×1920."""
+    """긴 변 1920px(1080p) 상한, 비율 크롭·디지털 배율 반영."""
     sw, sh = cropped(vw, vh, ratio)
     sw, sh = sw / zoom, sh / zoom
     long = max(sw, sh)
     k = max(1.0, RATIO_MIN[ratio] / long)
-    cap = 2560 if min(vw, vh) >= 1440 else max(RATIO_MIN[ratio], 1920)
-    if long * k > cap:
-        k = cap / long
+    if long * k > 1920:
+        k = 1920 / long
     return (even(sw * k), even(sh * k))
 
 
@@ -355,8 +354,10 @@ def main():
         page.wait_for_timeout(320)
         hw2 = zoom_state(page)
         step(
-            "hardware zoom used first (2x)",
-            hw2["calls"] == [1, 2] and hw2["mode"] == "hardware" and abs(hw2["scale"] - 1) < 0.02,
+            "hardware zoom used first (2x, smooth steps)",
+            bool(hw2["calls"]) and hw2["calls"][0] == 1 and hw2["calls"][-1] == 2
+            and hw2["calls"] == sorted(hw2["calls"]) and len(set(hw2["calls"])) >= 3
+            and hw2["mode"] == "hardware" and abs(hw2["scale"] - 1) < 0.02,
             f"calls={hw2['calls']} mode={hw2['mode']} scale={hw2['scale']:.3f}",
         )
 
@@ -366,7 +367,7 @@ def main():
         hw3 = zoom_state(page)
         step(
             "3x beyond hardware max → hw 2x + digital 1.5x",
-            hw3["calls"] == [1, 2, 2] and hw3["mode"] == "hybrid" and abs(hw3["scale"] - 1.5) < 0.06,
+            hw3["calls"][-1] == 2 and hw3["mode"] == "hybrid" and abs(hw3["scale"] - 1.5) < 0.06,
             f"calls={hw3['calls']} mode={hw3['mode']} scale={hw3['scale']:.3f}",
         )
 
@@ -407,6 +408,43 @@ def main():
             back["mode"] == "off" and "0.6" not in back["visible"] and abs(back["scale"] - 1) < 0.02,
             f"mode={back['mode']} visible={back['visible']} scale={back['scale']:.3f}",
         )
+
+        # 화면 탭 → 포커스 링 표시 + pointsOfInterest · single-shot 적용
+        page.evaluate(
+            """() => {
+              const t = document.querySelector('#preview').srcObject.getVideoTracks()[0];
+              window.__focusCalls = [];
+              t.getCapabilities = () => ({ focusMode: ['continuous', 'single-shot'] });
+              t.applyConstraints = (c) => { window.__focusCalls.push(c); return Promise.resolve(); };
+            }"""
+        )
+        fb = frame_box(page)
+        page.mouse.click(fb["x"] + fb["w"] / 2, fb["y"] + fb["h"] / 2)
+        page.wait_for_timeout(180)
+        focus = page.evaluate(
+            """() => { const r = document.querySelector('#focusRing'); const b = r.getBoundingClientRect();
+                 const f = document.querySelector('#frame').getBoundingClientRect();
+                 return {on: r.classList.contains('on'), cx: b.x + b.width / 2 - f.x, cy: b.y + b.height / 2 - f.y,
+                         w: f.width, h: f.height}; }"""
+        )
+        fcall = page.evaluate("() => (window.__focusCalls || [])[0] || null")
+        adv = ((fcall or {}).get("advanced") or [{}])[0]
+        poi = (adv.get("pointsOfInterest") or [{}])[0]
+        step(
+            "tap shows focus ring · applies pointsOfInterest + single-shot",
+            focus["on"] and abs(focus["cx"] - focus["w"] / 2) < 3 and abs(focus["cy"] - focus["h"] / 2) < 3
+            and adv.get("focusMode") == "single-shot"
+            and abs(poi.get("x", -1) - 0.5) < 0.02 and abs(poi.get("y", -1) - 0.5) < 0.02,
+            f"ring={ {k: (round(v, 1) if isinstance(v, float) else v) for k, v in focus.items()} } adv={adv}",
+        )
+        page.evaluate(
+            """() => {
+              const t = document.querySelector('#preview').srcObject.getVideoTracks()[0];
+              delete t.getCapabilities;
+              delete t.applyConstraints;
+            }"""
+        )
+        page.wait_for_timeout(1300)
 
         # 사진 촬영 + 저장
         want = expected_photo_dims(vinfo["w"], vinfo["h"], "9:16")
@@ -562,14 +600,14 @@ def main():
         )
 
         # -------------------------------------------------- 저장 결과에 배율 반영
-        # 가짜 카메라 화면은 거의 단색이라 크롭을 픽셀로 확인할 수 없다. 프리뷰에 같은 크기(3840×2160)의
+        # 가짜 카메라 화면은 거의 단색이라 크롭을 픽셀로 확인할 수 없다. 프리뷰에 1080p(1920×1080) 크기의
         # 알려진 무지개 패턴을 잠시 물려 1x·3x 를 촬영하고, 3x가 1x의 중앙 1/3 크롭인지 비교한다.
         pattern = page.evaluate(
             """() => {
               const v = document.querySelector('#preview');
               window.__origStream = v.srcObject;
               const c = document.createElement('canvas');
-              c.width = 3840; c.height = 2160;
+              c.width = 1920; c.height = 1080;
               const x = c.getContext('2d');
               const g = x.createLinearGradient(0, 0, c.width, c.height);
               g.addColorStop(0, '#1030ff'); g.addColorStop(0.5, '#20ff60'); g.addColorStop(1, '#ff2820');
@@ -590,7 +628,7 @@ def main():
         try:
             page.wait_for_function(
                 "() => { const v = document.querySelector('#preview');"
-                " return v.videoWidth === 3840 && v.videoHeight === 2160; }",
+                " return v.videoWidth === 1920 && v.videoHeight === 1080; }",
                 timeout=10000,
             )
             pattern_ok = True
@@ -689,9 +727,12 @@ def main():
         page.evaluate(
             """() => {
               window.__mrOpts = [];
+              window.__mrStreams = [];
               const Orig = window.MediaRecorder;
               function Wrapped(stream, opts) {
                 window.__mrOpts.push(opts ? JSON.parse(JSON.stringify(opts)) : null);
+                window.__mrStreams.push({opts: opts ? JSON.parse(JSON.stringify(opts)) : null,
+                  tracks: stream.getTracks().map(t => ({kind: t.kind, id: t.id}))});
                 return new Orig(stream, opts);
               }
               Wrapped.isTypeSupported = Orig.isTypeSupported.bind(Orig);
@@ -712,7 +753,7 @@ def main():
         bps = (opts[0] or {}).get("videoBitsPerSecond") if opts else None
         step(
             "video recorded & saved",
-            vid["size"] > 15000 and ext in ("mp4", "webm") and bps == 16000000,
+            vid["size"] > 15000 and ext in ("mp4", "webm") and bps == 8000000,
             f"{vid['name']} {vid['size']}B bitrate={bps} opts={opts}",
         )
         report["video"] = {"name": vid["name"], "size": vid["size"], "ext": ext}
@@ -756,6 +797,46 @@ def main():
         page.wait_for_timeout(1500)
         vid2 = grab_download(page, "#btnShutter")
         step("video with mic saved", vid2["size"] > 8000, f"{vid2['name']} {vid2['size']}B")
+
+        # 마이크를 끄고 '전체' 비율(스트림 비율과 일치)에서는 캔버스 리드로우 없이 카메라 스트림을 그대로 녹화하는지 확인
+        page.click("#btnMic")
+        page.wait_for_timeout(350)
+        page.click('.chip[data-ratio="full"]')
+        page.wait_for_timeout(350)
+        page.evaluate("() => { window.__mrStreams = []; }")
+        page.click("#btnShutter")
+        page.wait_for_timeout(1800)
+        vid3 = grab_download(page, "#btnShutter")
+        mr3 = page.evaluate("() => window.__mrStreams || []")
+        cam_id = page.evaluate("() => document.querySelector('#preview').srcObject.getVideoTracks()[0].id")
+        direct_tracks = (mr3[0]["tracks"] if mr3 else [])
+        direct_track = direct_tracks[0]["id"] if direct_tracks else None
+        ext3 = vid3["name"].rsplit(".", 1)[-1]
+        b64_3 = base64.b64encode(open(vid3["path"], "rb").read()).decode()
+        vmeta3 = page.evaluate(
+            """async ({b64data, mime}) => {
+              const bin = atob(b64data);
+              const arr = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+              const url = URL.createObjectURL(new Blob([arr], {type: mime}));
+              const v = document.createElement('video');
+              v.muted = true; v.preload = 'metadata'; v.src = url;
+              await new Promise((res) => { v.onloadedmetadata = res; v.onerror = res; setTimeout(res, 5000); });
+              const out = {w: v.videoWidth, h: v.videoHeight, d: v.duration};
+              URL.revokeObjectURL(url);
+              return out;
+            }""",
+            {"b64data": b64_3, "mime": "video/mp4" if ext3 == "mp4" else "video/webm"},
+        )
+        step(
+            "full ratio records camera stream directly (no canvas re-draw)",
+            direct_track == cam_id and len(direct_tracks) == 1 and vid3["size"] > 8000
+            and (vmeta3["w"], vmeta3["h"]) == (vinfo["w"], vinfo["h"]),
+            f"track={direct_track} cam={cam_id} tracks={direct_tracks} dims={vmeta3['w']}x{vmeta3['h']} size={vid3['size']}",
+        )
+        report["direct_video"] = {"tracks": direct_tracks, "dims": [vmeta3["w"], vmeta3["h"]], "size": vid3["size"]}
+        page.click('.chip[data-ratio="9:16"]')
+        page.wait_for_timeout(300)
 
         # 카메라 전환
         page.click("#btnFlip")
@@ -808,7 +889,7 @@ def main():
             f"{manifest['status']} {manifest['type']}",
         )
 
-        # 캐시 갱신 — 홈 화면 앱도 새 버전을 받도록 ?v=4 · CACHE silent-cam-v4
+        # 캐시 갱신 — 홈 화면 앱도 새 버전을 받도록 ?v=5 · CACHE silent-cam-v5
         cachev = page.evaluate(
             """async () => {
               const html = await (await fetch('./index.html', {cache: 'no-store'})).text();
@@ -818,7 +899,7 @@ def main():
                       cache: (sw.match(/silent-cam-v(\\d+)/) || [])[1]};
             }"""
         )
-        step("cache version bumped (?v=4 · silent-cam-v4)", cachev == {"css": "4", "app": "4", "cache": "4"}, str(cachev))
+        step("cache version bumped (?v=5 · silent-cam-v5)", cachev == {"css": "5", "app": "5", "cache": "5"}, str(cachev))
         try:
             page.wait_for_function(
                 "async () => { const r = await navigator.serviceWorker.getRegistration();"
